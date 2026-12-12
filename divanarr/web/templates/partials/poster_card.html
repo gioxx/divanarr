@@ -1,0 +1,14 @@
+{#- One poster card. Usage: {% call card(ref, title) %}meta lines{% endcall %} -#}
+{% macro card(ref, title) -%}
+<li class="poster-card">
+  <div class="poster-frame">
+    <img src="{{ ('/poster?r=' ~ (ref | urlencode)) if ref else '/static/img/placeholder.svg' }}"
+         alt="{{ t('all.poster.alt', title=title) }}" width="200" height="300"
+         loading="lazy" decoding="async" class="h-full w-full object-cover">
+  </div>
+  <div class="px-0.5 pt-2">
+    <h3 class="line-clamp-2 text-[13px] font-semibold leading-snug sm:text-sm">{{ title }}</h3>
+    <div class="mt-0.5 space-y-0.5 text-xs text-muted">{{ caller() }}</div>
+  </div>
+</li>
+{%- endmacro %}

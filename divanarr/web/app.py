@@ -19,7 +19,7 @@ from divanarr.people import PeopleService
 from divanarr.posters import PosterCache
 from divanarr.refresh import Refresher
 from divanarr.sources import Source, build_sources
-from divanarr.web import routes_misc
+from divanarr.web import routes_all, routes_misc
 
 logger = logging.getLogger("divanarr.web")
 STATIC_DIR = Path(__file__).parent / "static"
@@ -72,4 +72,5 @@ def create_app(
     app = FastAPI(title="Divanarr", version=__version__, lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(routes_misc.router)
+    app.include_router(routes_all.router)
     return app

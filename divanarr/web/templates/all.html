@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('all.title') }} · {{ t('app.title') }}{% endblock %}
+{% block content %}
+<div class="flex items-center justify-between gap-3">
+  <h1 class="min-w-0 text-2xl font-semibold tracking-tight sm:text-3xl">{{ t('all.title') }}</h1>
+  <button type="button" class="people-chip" data-dialog-open="people-sheet"
+          aria-haspopup="dialog" aria-label="{{ t('all.people.button', n=monitored_count) }}"
+          title="{{ t('all.people.button', n=monitored_count) }}">
+    {{ icon("user", "h-[18px] w-[18px]") }}<span aria-hidden="true">{{ monitored_count }}</span>
+  </button>
+</div>
+
+<form method="get" action="/all" role="search" class="mt-4">
+  <input type="hidden" id="tab-field" name="tab" value="{{ tab }}">
+  <label for="q" class="sr-only">{{ t('all.search.label') }}</label>
+  <div class="search-box">
+    <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted">{{ icon("search") }}</span>
+    <input type="search" id="q" name="q" value="{{ q }}" autocomplete="off" enterkeyhint="search"
+           placeholder="{{ t('all.search.placeholder') }}" class="search-input"
+           hx-get="/all" hx-trigger="input changed delay:300ms, search" hx-target="#results"
+           hx-swap="innerHTML" hx-include="#tab-field" hx-push-url="true">
+  </div>
+  <noscript><button type="submit" class="btn-secondary mt-2">{{ t('all.search.submit') }}</button></noscript>
+</form>
+
+<div id="results" aria-live="polite">
+  {% include "partials/results.html" %}
+</div>
+
+{% include "partials/people_sheet.html" %}
+{% endblock %}

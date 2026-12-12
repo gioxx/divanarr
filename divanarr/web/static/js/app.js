@@ -17,3 +17,22 @@
     open.querySelector("summary").focus();
   });
 })();
+
+// People sheet: open/close the <dialog>, close on backdrop click.
+(function () {
+  "use strict";
+  document.addEventListener("click", function (event) {
+    var opener = event.target.closest("[data-dialog-open]");
+    if (opener) {
+      var dialog = document.getElementById(opener.getAttribute("data-dialog-open"));
+      if (dialog && typeof dialog.showModal === "function") dialog.showModal();
+      return;
+    }
+    if (event.target.closest("[data-dialog-close]")) {
+      var parent = event.target.closest("dialog");
+      if (parent) parent.close();
+      return;
+    }
+    if (event.target.tagName === "DIALOG") event.target.close();
+  });
+})();

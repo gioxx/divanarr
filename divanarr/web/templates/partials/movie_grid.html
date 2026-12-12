@@ -1,0 +1,12 @@
+{%- from "partials/poster_card.html" import card with context -%}
+{%- from "_icons.html" import icon -%}
+<ul class="poster-grid">
+  {%- for m in movies %}
+  {%- call card(m.poster, m.title) %}
+  <p>{{ m.year or '' }}{% if m.year and m.runtime_minutes %} · {% endif %}{{ m.runtime_minutes | duration }}</p>
+  {%- if m.rating is not none %}
+  <p class="flex items-center gap-1 text-text">{{ icon("star", "h-3.5 w-3.5 text-accent") }}<span class="sr-only">{{ t('all.rating') }}</span>{{ m.rating | rating }}</p>
+  {%- endif %}
+  {%- endcall %}
+  {%- endfor %}
+</ul>

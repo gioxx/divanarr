@@ -1,0 +1,31 @@
+{%- from "_icons.html" import icon -%}
+{%- macro group(title, members) -%}
+{%- if members %}
+<fieldset class="mt-2">
+  <legend class="px-1 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted">{{ title }}</legend>
+  {%- for p in members %}
+  <label class="person-row">
+    <input type="checkbox" name="person_id" value="{{ p.id }}" class="h-5 w-5 shrink-0 accent-accent"{% if p.id in monitored %} checked{% endif %}>
+    <span class="min-w-0 flex-1 truncate">{{ p.name }}</span>
+  </label>
+  {%- endfor %}
+</fieldset>
+{%- endif %}
+{%- endmacro -%}
+<dialog id="people-sheet" class="sheet" aria-labelledby="people-title">
+  <form method="post" action="/all/people" class="flex min-h-0 flex-1 flex-col">
+    <div class="sheet-grab" aria-hidden="true"></div>
+    <div class="px-5 pb-2 pt-3 md:pt-5">
+      <h2 id="people-title" class="text-lg font-semibold tracking-tight">{{ t('all.people.title') }}</h2>
+      <p class="mt-1 text-sm text-muted">{{ t('all.people.hint') }}</p>
+    </div>
+    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2">
+      {{ group(t('all.people.household'), people | selectattr('household') | list) }}
+      {{ group(t('all.people.friends'), people | rejectattr('household') | list) }}
+    </div>
+    <div class="sheet-actions">
+      <button type="button" class="btn-secondary" data-dialog-close>{{ t('all.people.cancel') }}</button>
+      <button type="submit" class="btn-primary">{{ t('all.people.apply') }}</button>
+    </div>
+  </form>
+</dialog>

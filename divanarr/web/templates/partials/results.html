@@ -1,0 +1,33 @@
+{#- The swappable region: tabs with counts plus the active grid or an empty state. -#}
+<div role="group" aria-label="{{ t('all.tabs.label') }}" class="tabs">
+  {%- for key, count in (("movies", movies | length), ("seasons", seasons | length)) %}
+  <a href="{{ tab_urls[key] }}" class="tab"{% if tab == key %} aria-current="page"{% endif %}
+     hx-get="{{ tab_urls[key] }}" hx-target="#results" hx-swap="innerHTML" hx-push-url="true">
+    <span>{{ t('all.tab.' ~ key) }}</span><span class="tab-count">{{ count }}</span>
+  </a>
+  {%- endfor %}
+</div>
+
+<div class="mt-4">
+{%- set items = movies if tab == "movies" else seasons %}
+{%- if items %}
+  {%- if tab == "movies" %}{% include "partials/movie_grid.html" %}{% else %}{% include "partials/season_grid.html" %}{% endif %}
+{%- else %}
+  {%- from "_icons.html" import icon %}
+  <div class="empty-state">
+    <span class="empty-icon">{{ icon("all", "h-7 w-7") }}</span>
+    {%- if not monitored_count %}
+    <p>{{ t('all.empty.no_people') }}</p>
+    {%- elif missing_names %}
+    <p>{{ t('all.empty.missing', names=missing_names | join(', ')) }}</p>
+    {%- elif q %}
+    <p>{{ t('all.empty.no_match', q=q) }}</p>
+    {%- else %}
+    <p>{{ t('all.empty.' ~ tab) }}</p>
+    {%- endif %}
+  </div>
+{%- endif %}
+</div>
+{%- if partial %}
+<input type="hidden" id="tab-field" name="tab" value="{{ tab }}" hx-swap-oob="true">
+{%- endif %}

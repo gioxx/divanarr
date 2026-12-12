@@ -1,0 +1,175 @@
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from divanarr.catalog import build_catalog
+from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
+
+NOW = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
+WATCHED = datetime(2026, 1, 5, 20, 0, tzinfo=UTC)
+SHOW = ExternalIds(tvdb=10)
+
+
+def _account(account_id: str, source: str, username: str) -> SourceAccount:
+    return SourceAccount(
+        id=account_id,
+        source=source,
+        username=username,
+        server_type="plex" if source == "plex" else "jellyfin",
+        direct=source != "tracearr",
+    )
+
+
+def _movie(account: str, title: str, tmdb: int, poster: str | None = None) -> WatchFact:
+    return WatchFact(
+        account_id=account, kind="movie", title=title, year=1999, ids=ExternalIds(tmdb=tmdb),
+        season=None, episode=None, watched_at=WATCHED, play_count=1, runtime_minutes=112,
+        rating=8.19, poster=poster, show_title=None,
+    )
+
+
+def _episode(account: str, number: int) -> WatchFact:
+    return WatchFact(
+        account_id=account, kind="episode", title=f"Ep {number}", year=None, ids=SHOW, season=2,
+        episode=number, watched_at=WATCHED, play_count=1, runtime_minutes=40, rating=None,
+        poster=None, show_title="Space Show",
+    )
+
+
+def _rebuild(client: TestClient) -> None:
+    state = client.app.state
+    state.people.sync_new_accounts()
+    state.catalog = build_catalog(state.repo, state.people)
+
+
+@pytest.fixture
+def seeded(client: TestClient) -> TestClient:
+    client.cookies.set("lang", "en")
+    repo = client.app.state.repo
+    repo.upsert_accounts(
+        [
+            _account("jf-alice", "jellyfin", "alice"),
+            _account("plex-bob", "plex", "bob"),
+            _account("tr-carol", "tracearr", "carol"),
+        ],
+        seen_at=NOW,
+    )
+    for account in ("jf-alice", "plex-bob"):
+        repo.replace_facts(
+            account,
+            [
+                _movie(account, "The Matrix", 1, poster="jellyfin:item-1:Primary"),
+                _movie(account, "Amélie", 2),
+            ]
+            + [_episode(account, n) for n in range(1, 9)],
+        )
+    repo.replace_seasons(
+        "jellyfin",
+        [SeasonInfo(show_ids=SHOW, show_title="Space Show", season=2, episode_count=8,
+                    source="jellyfin", poster=None)],
+    )
+    _rebuild(client)
+    return client
+
+
+def _alien_only_for_alice(client: TestClient) -> None:
+    repo = client.app.state.repo
+    facts = [f for f in repo.all_facts() if f.account_id == "jf-alice"]
+    repo.replace_facts("jf-alice", [*facts, _movie("jf-alice", "Alien", 3)])
+    _rebuild(client)
+
+
+def test_movies_tab_lists_common_movie(seeded: TestClient) -> None:
+    _alien_only_for_alice(seeded)
+    body = seeded.get("/all").text
+    assert "The Matrix" in body
+    assert "1999" in body
+    assert "1 h 52 m" in body
+    assert "8.2" in body
+    assert "Alien" not in body
+
+
+def test_seasons_tab_lists_complete_season(seeded: TestClient) -> None:
+    body = seeded.get("/all", params={"tab": "seasons"}).text
+    assert "Space Show" in body
+    assert "S02 · 8 ep · 5 h 20 m" in body
+    assert 'aria-current="page"' in body
+
+
+def test_search_filters_partial_htmx(seeded: TestClient) -> None:
+    _alien_only_for_alice(seeded)
+    seeded.app.state.people.set_monitored([p.id for p in seeded.app.state.people.list()][:1])
+    response = seeded.get("/all", params={"q": "matr"}, headers={"HX-Request": "true"})
+    assert response.status_code == 200
+    assert "<html" not in response.text
+    assert "Matrix" in response.text
+    assert "Alien" not in response.text
+    assert "Amélie" not in response.text
+
+
+def test_history_restore_returns_full_page(seeded: TestClient) -> None:
+    response = seeded.get(
+        "/all", headers={"HX-Request": "true", "HX-History-Restore-Request": "true"}
+    )
+    assert "<html" in response.text
+
+
+def test_accent_insensitive_search(seeded: TestClient) -> None:
+    body = seeded.get("/all", params={"q": "amelie"}).text
+    assert "Amélie" in body
+    assert "The Matrix" not in body
+
+
+def test_no_results_message(seeded: TestClient) -> None:
+    assert "zzz" in seeded.get("/all", params={"q": "zzz"}).text
+
+
+def test_set_people_persists_selection(seeded: TestClient) -> None:
+    people = seeded.app.state.people
+    ids = {p.name: p.id for p in people.list()}
+    response = seeded.post(
+        "/all/people", data={"person_id": [ids["alice"], ids["carol"]]}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/all"
+    assert sorted(people.monitored()) == sorted([ids["alice"], ids["carol"]])
+    htmx = seeded.post(
+        "/all/people", data={"person_id": [ids["bob"]]}, headers={"HX-Request": "true"}
+    )
+    assert htmx.status_code == 204
+    assert htmx.headers["hx-refresh"] == "true"
+    assert people.monitored() == [ids["bob"]]
+
+
+def test_people_sheet_groups_household_then_friends(seeded: TestClient) -> None:
+    body = seeded.get("/all").text
+    assert "<dialog" in body
+    assert body.index("alice") < body.index("Friends (Tracearr only)") < body.index("carol")
+    assert 'name="person_id"' in body
+
+
+def test_empty_person_message(seeded: TestClient) -> None:
+    repo = seeded.app.state.repo
+    repo.upsert_accounts([_account("jf-dave", "jellyfin", "dave")], seen_at=NOW)
+    _rebuild(seeded)
+    body = seeded.get("/all").text
+    assert "dave" in body.split('id="results"', 1)[1]
+
+
+def test_empty_state_without_people_data(client: TestClient) -> None:
+    response = client.get("/all")
+    assert response.status_code == 200
+
+
+def test_poster_cards_use_poster_route(seeded: TestClient) -> None:
+    body = seeded.get("/all").text
+    assert 'src="/poster?r=jellyfin%3Aitem-1%3APrimary"' in body
+    assert 'src="/static/img/placeholder.svg"' in body
+    assert 'loading="lazy"' in body
+
+
+def test_nav_marks_all_current(seeded: TestClient) -> None:
+    body = seeded.get("/all").text
+    assert 'href="/all" class="side-item" aria-current="page"' in body
+    assert 'href="/all" class="bottom-item" aria-current="page"' in body
