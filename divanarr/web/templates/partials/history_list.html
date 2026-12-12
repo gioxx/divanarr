@@ -1,0 +1,57 @@
+{#- The swappable region: kind filter plus the list or an empty state. -#}
+{%- from "partials/poster_card.html" import poster_src with context -%}
+{%- from "partials/source_badges.html" import badges with context -%}
+{%- from "_icons.html" import icon -%}
+<div role="group" aria-label="{{ t('history.kinds.label') }}" class="tabs">
+  {%- for key in ("all", "movie", "show") %}
+  <a href="{{ kind_urls[key] }}" class="tab"{% if kind == key %} aria-current="page"{% endif %}
+     hx-get="{{ kind_urls[key] }}" hx-target="#results" hx-swap="innerHTML" hx-push-url="true">
+    <span>{{ t('history.kind.' ~ key) }}</span>
+  </a>
+  {%- endfor %}
+</div>
+
+<div class="mt-4">
+{%- if items %}
+  <ul class="history-list">
+    {%- for i in items %}
+    {%- set link = (i.kind == "show" and i.title_id is not none) %}
+    <li>
+      <{{ 'a' if link else 'div' }} class="history-row"{% if link %} href="/history/{{ person.id }}/show/{{ i.title_id | urlencode }}"{% endif %}>
+        <span class="history-thumb"><img src="{{ poster_src(i.poster) }}" alt="" width="56" height="84" loading="lazy" decoding="async" class="h-full w-full object-cover"></span>
+        <span class="min-w-0 flex-1">
+          <span class="line-clamp-2 text-[15px] font-semibold leading-snug">{{ i.title }}</span>
+          <span class="mt-0.5 block text-xs text-muted">
+            {%- if i.kind == "movie" -%}
+            {{ t('history.movie') }}{% if i.year %} · {{ i.year }}{% endif %}
+            {%- else -%}
+            {{ t('history.episodes_one' if i.episodes_watched == 1 else 'history.episodes_other', n=i.episodes_watched) }}
+            {%- endif -%}
+          </span>
+          <span class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+            <time>{{ fdate(i.last_watched_at) }}</time>{{ badges(i.sources) }}
+          </span>
+        </span>
+        {%- if link %}<span class="shrink-0 text-muted rotate-180">{{ icon("back", "h-5 w-5") }}</span>{% endif %}
+      </{{ 'a' if link else 'div' }}>
+    </li>
+    {%- endfor %}
+  </ul>
+{%- else %}
+  <div class="empty-state">
+    <span class="empty-icon">{{ icon("history", "h-7 w-7") }}</span>
+    {%- if not person %}
+    <p>{{ t('history.empty.no_people') }} <a href="/settings" class="font-semibold text-accent underline">{{ t('nav.settings') }}</a></p>
+    {%- elif not has_history %}
+    <p>{{ t('history.empty.none', name=person.name) }}</p>
+    {%- elif q %}
+    <p>{{ t('history.empty.no_match', name=person.name, q=q) }}</p>
+    {%- else %}
+    <p>{{ t('history.empty.kind', name=person.name, kind=t('history.kind.' ~ kind) | lower) }}</p>
+    {%- endif %}
+  </div>
+{%- endif %}
+</div>
+{%- if partial %}
+<input type="hidden" id="kind-field" name="kind" value="{{ kind }}" hx-swap-oob="true">
+{%- endif %}

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('history.title') }} · {{ t('app.title') }}{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">{{ t('history.title') }}</h1>
+
+<form method="get" action="/history" role="search" class="mt-4 grid gap-3 md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]"
+      hx-get="/history" hx-target="#results" hx-swap="innerHTML" hx-push-url="true"
+      hx-trigger="change from:#person, input changed delay:300ms from:#q, search from:#q">
+  <input type="hidden" id="kind-field" name="kind" value="{{ kind }}">
+  {%- if people %}
+  <div>
+    <label for="person" class="sr-only">{{ t('history.person.label') }}</label>
+    <div class="select-box">
+      <select id="person" name="person" class="select-input">
+        {%- for p in people %}
+        <option value="{{ p.id }}"{% if person and p.id == person.id %} selected{% endif %}>{{ p.name }}</option>
+        {%- endfor %}
+      </select>
+      <span class="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 -rotate-90 text-muted">{{ icon("back", "h-4 w-4") }}</span>
+    </div>
+  </div>
+  {%- endif %}
+  <div>
+    <label for="q" class="sr-only">{{ t('history.search.label') }}</label>
+    <div class="search-box">
+      <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted">{{ icon("search") }}</span>
+      <input type="search" id="q" name="q" value="{{ q }}" autocomplete="off" enterkeyhint="search"
+             placeholder="{{ t('history.search.placeholder') }}" class="search-input">
+    </div>
+  </div>
+  <noscript><button type="submit" class="btn-secondary md:col-span-2">{{ t('history.person.submit') }}</button></noscript>
+</form>
+
+<div id="results" aria-live="polite">
+  {% include "partials/history_list.html" %}
+</div>
+{% endblock %}
