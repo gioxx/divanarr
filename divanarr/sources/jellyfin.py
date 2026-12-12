@@ -211,7 +211,7 @@ class JellyfinSource:
             )
             for item in items:
                 kind = ITEM_TYPES.get(item.get("Type") or "")
-                if kind is not None and item.get("Id"):
+                if kind is not None:
                     out[item["Id"]] = (kind, _ids(item.get("ProviderIds")), item.get("Name") or "")
         return out
 

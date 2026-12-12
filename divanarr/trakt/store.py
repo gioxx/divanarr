@@ -124,6 +124,13 @@ class TraktStore:
                 "UPDATE trakt_accounts SET backlog_state = ? WHERE id = ?", (state, account_id)
             )
 
+    def set_baseline(self, account_id: int, baseline_at: datetime) -> None:
+        with self._repo.transaction():
+            self._conn.execute(
+                "UPDATE trakt_accounts SET baseline_at = ? WHERE id = ?",
+                (_utc_iso(baseline_at), account_id),
+            )
+
     def delete_account(self, account_id: int) -> None:
         with self._repo.transaction():
             self._conn.execute("DELETE FROM trakt_runs WHERE account_id = ?", (account_id,))
@@ -203,6 +210,10 @@ class TraktStore:
                     "INSERT INTO trakt_sent_tokens (sent_id, token) VALUES (?, ?)",
                     [(cur.lastrowid, t) for t in sorted(e.tokens)],
                 )
+
+    def relabel_origin(self, sent_id: int, origin: str) -> None:
+        with self._repo.transaction():
+            self._conn.execute("UPDATE trakt_sent SET origin = ? WHERE id = ?", (origin, sent_id))
 
     def update_counts(self, sent_id: int, counts: dict[str, int | str]) -> None:
         with self._repo.transaction():

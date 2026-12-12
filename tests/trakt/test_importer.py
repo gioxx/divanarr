@@ -7,12 +7,19 @@ from pathlib import Path
 
 import pytest
 
+from dataclasses import replace
+
+import httpx
+
+from divanarr.config import Settings
 from divanarr.db import Repo, connect, migrate
 from divanarr.models import ExternalIds, SourceAccount, WatchFact
 from divanarr.people import PeopleService
 from divanarr.trakt.importer import ImportSummary, TraktImportError, import_old_backup
 from divanarr.trakt.planner import plan_account
-from divanarr.trakt.store import SOURCE_PEOPLE_KEY, TraktStore
+from divanarr.trakt.client import Tokens, TraktClient
+from divanarr.trakt.store import SOURCE_PEOPLE_KEY, TokenKeeper, TraktStore
+from divanarr.trakt.sync import TraktSyncer
 
 NOW = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
 LAST = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)  # the old app's sync point
@@ -51,6 +58,7 @@ def people(repo: Repo) -> PeopleService:
     )
     service = PeopleService(repo)
     service.sync_new_accounts()
+    repo.record_run("jellyfin", NOW, NOW, True, None, 0)  # imports need a refresh first
     return service
 
 
@@ -392,3 +400,134 @@ async def test_reimport_is_idempotent(tmp_path, repo, store, people):
         len(ledger(repo)),
     ) == snapshot
     assert len(store.list_accounts()) == 2
+
+
+ALICE_SOURCES = {"jellyfin:u-alice": "jellyfin", "plex:alice": "plex"}
+
+
+def alice_plan(repo, store, account, mode):
+    facts = [f for f in repo.all_facts() if f.account_id in ALICE_SOURCES]
+    return plan_account(
+        account, facts, [], ALICE_SOURCES, store.rules(account.id),
+        store.sent_for(account.id), timedelta(hours=24), NOW, mode,
+    )
+
+
+ALICE_ONLY = {"selected_users": ["u-alice"], "initialized": True}
+
+
+async def test_mixed_source_title_seeded_only_by_jellyfin_date(tmp_path, repo, store, people):
+    # Plex before the sync point, Jellyfin after it: the old app never sent this title.
+    repo.replace_facts("plex:alice", [movie("plex:alice", 201, BEFORE)])
+    repo.replace_facts("jellyfin:u-alice", [movie("jellyfin:u-alice", 201, AFTER)])
+
+    summary = await run(old_zip(tmp_path, jellyfin_state=ALICE_ONLY), store, repo, people)
+
+    assert summary.seeded["trakt-alice"] == 0
+    assert ledger(repo) == []
+    alice = by_name(store)["trakt-alice"]
+    plan = alice_plan(repo, store, alice, "auto")
+    assert plan.send == []
+    assert [min(c.tokens) for c in plan.hold] == ["movie|tmdb:201"]
+
+
+async def test_seeded_row_uses_newest_jellyfin_date_up_to_last_synced(
+    tmp_path, repo, store, people
+):
+    later = BEFORE + timedelta(days=10)  # still before LAST
+    repo.replace_facts("jellyfin:u-alice", [movie("jellyfin:u-alice", 202, BEFORE)])
+    repo.replace_facts("jellyfin:u-bob", [movie("jellyfin:u-bob", 202, later)])
+    repo.replace_facts("plex:alice", [movie("plex:alice", 202, BEFORE - timedelta(days=30))])
+
+    summary = await run(old_zip(tmp_path), store, repo, people)
+
+    assert summary.seeded["trakt-alice"] == 1
+    alice = by_name(store)["trakt-alice"]
+    [entry] = store.sent_for(alice.id)
+    assert entry.origin == "import"
+    assert entry.watched_at == later
+
+
+def make_syncer(repo, store, people, settings) -> TraktSyncer:
+    tsettings = replace(
+        settings, trakt_client_id="cid", trakt_client_secret="csecret",
+        trakt_api_url="https://trakt.example.local",
+    )
+    client = TraktClient(tsettings, client=httpx.AsyncClient())
+    keeper = TokenKeeper(store, client, now=lambda: NOW)
+    return TraktSyncer(repo, store, keeper, client, people, tsettings, now=lambda: NOW)
+
+
+async def test_import_after_connect_relabels_baseline_rows(
+    tmp_path, repo, store, people, settings: Settings
+):
+    repo.replace_facts("jellyfin:u-alice", [movie("jellyfin:u-alice", 301, BEFORE)])
+    connected = NOW - timedelta(days=1)
+    aid = store.add_account("trakt-alice", Tokens("a", "r", EXPIRES), connected)
+    store.set_source_people([p.id for p in people.list() if p.name == "alice"])
+    results = await make_syncer(repo, store, people, settings).run()
+    assert results[aid].ok
+    assert [e.origin for e in store.sent_for(aid)] == ["baseline"]  # held, not sent
+
+    summary = await run(old_zip(tmp_path, jellyfin_state=ALICE_ONLY), store, repo, people)
+
+    assert summary.seeded["trakt-alice"] == 1
+    assert [e.origin for e in store.sent_for(aid)] == ["import"]
+    alice = store.get_account(aid)
+    assert alice.baseline_at == connected  # it has run before: the baseline stays
+    assert alice_plan(repo, store, alice, "backlog").send == []
+
+
+async def test_import_on_connected_account_without_runs_moves_baseline_back(
+    tmp_path, repo, store, people
+):
+    aid = store.add_account("trakt-alice", Tokens("a", "r", EXPIRES), NOW - timedelta(days=1))
+
+    await run(old_zip(tmp_path), store, repo, people)
+
+    assert store.get_account(aid).baseline_at == LAST
+
+
+async def test_refuses_import_before_first_refresh(tmp_path, repo, store, people):
+    repo._conn.execute("DELETE FROM refresh_runs")
+    repo._conn.commit()
+
+    with pytest.raises(TraktImportError, match="trakt.import.error.no_refresh"):
+        await run(old_zip(tmp_path), store, repo, people)
+
+    assert store.list_accounts() == []
+
+
+async def test_warns_when_sources_have_no_jellyfin_facts(tmp_path, repo, store, people):
+    repo.replace_facts("plex:alice", [movie("plex:alice", 401, BEFORE)])
+
+    summary = await run(old_zip(tmp_path), store, repo, people)
+
+    assert any("trakt-alice" in w and "Jellyfin" in w for w in summary.warnings)
+    assert not any("trakt-bob" in w for w in summary.warnings)  # no sync point
+
+
+@pytest.mark.parametrize("error", [KeyError("Id"), ValueError("bad json")])
+async def test_jellyfin_lookup_errors_write_nothing(tmp_path, repo, store, people, error):
+    class Broken:
+        async def items_by_id(self, ids):
+            raise error
+
+    with pytest.raises(TraktImportError, match="trakt.import.error.jellyfin"):
+        await run(old_zip(tmp_path, items=[("trakt-alice", SERIES_ID, 1)]), store, repo, people, Broken())
+
+    assert store.list_accounts() == []
+
+
+async def test_reimport_keeps_finished_backlog_state(tmp_path, repo, store, people):
+    data = old_zip(tmp_path)
+    await run(data, store, repo, people)
+    accounts = by_name(store)
+    store.set_backlog_state(accounts["trakt-alice"].id, "done")
+    store.set_backlog_state(accounts["trakt-bob"].id, "none")
+
+    await run(data, store, repo, people)
+
+    accounts = by_name(store)
+    assert accounts["trakt-alice"].backlog_state == "done"
+    assert accounts["trakt-bob"].backlog_state == "pending"

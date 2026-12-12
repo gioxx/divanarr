@@ -18,6 +18,7 @@ import re
 import sqlite3
 import tempfile
 import zipfile
+from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -26,12 +27,12 @@ from typing import TYPE_CHECKING, Any, Literal
 import httpx
 
 from divanarr.db import Repo
-from divanarr.models import ExternalIds, MediaKind
+from divanarr.models import ExternalIds, MediaKind, WatchFact
 from divanarr.people import PeopleService
 from divanarr.trakt.client import Tokens
-from divanarr.trakt.planner import plan_account
-from divanarr.trakt.store import TraktStore
-from divanarr.trakt.sync import _ledger_entry, source_data
+from divanarr.trakt.planner import Candidate, plan_account
+from divanarr.trakt.store import SentEntry, TraktStore
+from divanarr.trakt.sync import ledger_entry, source_data
 
 if TYPE_CHECKING:
     from divanarr.sources.jellyfin import JellyfinSource
@@ -44,6 +45,7 @@ ACCOUNTS_MEMBER = "trakt_accounts.json"
 DB_MEMBER = "trakt_sync.db"
 JELLYFIN_MEMBER = "jellyfin_state.json"
 JELLYFIN_PREFIX = "jellyfin:"
+JELLYFIN = "jellyfin"
 ORIGIN = "import"
 PROVIDERS = ("tmdb", "imdb", "tvdb")
 JELLYFIN_ITEM_RE = re.compile(r"[0-9a-f]{32}")
@@ -247,7 +249,7 @@ async def _lookup(
         return {}
     try:
         found = await jellyfin.items_by_id(keys)
-    except httpx.HTTPError:
+    except (httpx.HTTPError, ValueError, KeyError):  # incl. a bad body or an item without Id
         raise TraktImportError("trakt.import.error.jellyfin") from None
     return {item_id.lower(): value for item_id, value in found.items()}
 
@@ -268,6 +270,48 @@ def _map_rule(
     return (namespace, tokens) if tokens else None
 
 
+DateKey = tuple[str, str, int | None, int | None]  # (kind, token, season, episode)
+
+
+def _jellyfin_dates(
+    facts: list[WatchFact], account_sources: dict[str, str]
+) -> dict[DateKey, list[datetime]]:
+    """Watch dates of the source people's Jellyfin facts, by title token (and S/E)."""
+    out: dict[DateKey, list[datetime]] = defaultdict(list)
+    for f in facts:
+        if account_sources.get(f.account_id) != JELLYFIN or f.watched_at is None:
+            continue
+        namespace: Literal["movie", "show"] = "movie" if f.kind == "movie" else "show"
+        for token in f.ids.tokens(namespace):
+            out[(f.kind, token, f.season, f.episode)].append(f.watched_at)
+    return out
+
+
+def _old_app_date(
+    kind: str,
+    tokens: frozenset[str],
+    season: int | None,
+    episode: int | None,
+    dates: dict[DateKey, list[datetime]],
+    last_synced: datetime,
+) -> datetime | None:
+    """The newest Jellyfin date of the title at or before the old sync point.
+
+    The old app compared Jellyfin dates only, so a title is taken as already
+    sent only when one of them is not after `last_synced`. Two approximations:
+    the old app sent episodes by episode ids, while the match here is by show
+    tokens plus season and episode numbers; and the rules are the ones in the
+    backup, so a rule changed after `last_synced` is judged as it is now.
+    """
+    found = [
+        d
+        for token in tokens
+        for d in dates.get((kind, token, season, episode), [])
+        if d <= last_synced
+    ]
+    return max(found, default=None)
+
+
 async def import_old_backup(
     zip_bytes: bytes,
     store: TraktStore,
@@ -276,6 +320,9 @@ async def import_old_backup(
     jellyfin: JellyfinSource | None,
     now: datetime,
 ) -> ImportSummary:
+    if repo.last_success_at() is None:
+        # Without a refresh there are no facts, and nothing could be seeded.
+        raise TraktImportError("trakt.import.error.no_refresh")
     old = _parse(zip_bytes)
     warnings = list(old.warnings)
     jellyfin_keys = sorted(
@@ -295,11 +342,21 @@ async def import_old_backup(
     # No awaits from here on: the whole import is one transaction.
     seeded: dict[str, int] = {}
     with repo.transaction():
+        existing = {a.username: a for a in store.list_accounts()}
         account_ids: dict[str, int] = {}
         for acc in old.accounts:
+            before = existing.get(acc.username)
             account_id = store.add_account(acc.username, acc.tokens, acc.last_synced or now)
             store.set_enabled(account_id, acc.enabled)
-            store.set_backlog_state(account_id, "pending")
+            if before is None or before.backlog_state == "none":
+                store.set_backlog_state(account_id, "pending")  # a finished backlog stays so
+            if (
+                before is not None
+                and acc.last_synced is not None
+                and acc.last_synced < before.baseline_at
+                and not store.last_runs(account_id, 1)
+            ):
+                store.set_baseline(account_id, acc.last_synced)
             account_ids[acc.username] = account_id
         for username, kind, tokens, send in mapped:
             store.set_rule(account_ids[username], kind, tokens, send)
@@ -319,34 +376,56 @@ async def import_old_backup(
             selected_people = [p.name for p in chosen]
 
         facts, plays, account_sources = source_data(repo, store, people)
+        dates = _jellyfin_dates(facts, account_sources)
+        has_jellyfin = any(account_sources.get(f.account_id) == JELLYFIN for f in facts)
         for acc in old.accounts:
             account_id = account_ids[acc.username]
             seeded[acc.username] = 0
-            if acc.last_synced is None:
+            last_synced = acc.last_synced
+            if last_synced is None:
                 continue
+            if not has_jellyfin:
+                warnings.append(
+                    f"{acc.username}: the source people have no Jellyfin history, "
+                    "so nothing was marked as already sent."
+                )
             account = store.get_account(account_id)
-            assert account is not None
+            if account is None:
+                raise RuntimeError("an imported Trakt account disappeared")
             # Baseline ignored: everything the planner would ever send counts.
-            plan = plan_account(
-                replace(account, baseline_at=NO_BASELINE),
-                facts,
-                plays,
-                account_sources,
-                store.rules(account_id),
-                store.sent_for(account_id),
-                timedelta(0),  # only first sends are kept; the window never applies
-                now,
-                "auto",
+            unbounded = replace(account, baseline_at=NO_BASELINE)
+            rules = store.rules(account_id)
+            sent = store.sent_for(account_id)
+
+            def plan(mode: Literal["auto", "backlog"]) -> list[Candidate]:
+                return plan_account(
+                    unbounded,
+                    facts,
+                    plays,
+                    account_sources,
+                    rules,
+                    sent,
+                    timedelta(0),  # only first sends and held rows are used here
+                    now,
+                    mode,
+                ).send
+
+            def old_date(c: Candidate) -> datetime | None:
+                return _old_app_date(c.kind, c.tokens, c.season, c.episode, dates, last_synced)
+
+            rows: list[SentEntry] = []
+            for cand in plan("auto"):
+                when = old_date(cand) if cand.ledger_id is None else None
+                if when is not None:
+                    rows.append(replace(ledger_entry(cand, ORIGIN, now), watched_at=when))
+            # Titles held when the account was connected here before the import.
+            held = sorted(
+                {c.ledger_id for c in plan("backlog") if c.ledger_id is not None and old_date(c)}
             )
-            already_sent = [
-                c
-                for c in plan.send
-                if c.ledger_id is None
-                and c.watched_at <= acc.last_synced
-                and int(c.counts.get("jellyfin", 0)) > 0
-            ]
-            store.record_sent(account_id, [_ledger_entry(c, ORIGIN, now) for c in already_sent])
-            seeded[acc.username] = len(already_sent)
+            store.record_sent(account_id, rows)
+            for sent_id in held:
+                store.relabel_origin(sent_id, ORIGIN)
+            seeded[acc.username] = len(rows) + len(held)
 
     logger.info(
         "Imported %d Trakt accounts, %d rules (%d unmapped)",

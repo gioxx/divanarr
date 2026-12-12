@@ -56,7 +56,7 @@ class AccountResult:
     error: str | None
 
 
-def _ledger_entry(cand: Candidate, origin: str, sent_at: datetime) -> SentEntry:
+def ledger_entry(cand: Candidate, origin: str, sent_at: datetime) -> SentEntry:
     return SentEntry(
         id=None,
         kind=cand.kind,
@@ -215,7 +215,7 @@ class TraktSyncer:
                     # or a cancellation never makes the next run send it again.
                     with self._repo.transaction():
                         self._store.record_sent(
-                            account.id, [_ledger_entry(c, "sync", now) for c in chunk]
+                            account.id, [ledger_entry(c, "sync", now) for c in chunk]
                         )
                     sent.extend(chunk)
                     not_found.extend(
@@ -231,7 +231,7 @@ class TraktSyncer:
         with self._repo.transaction():
             if plan.hold:
                 self._store.record_sent(
-                    account.id, [_ledger_entry(c, "baseline", now) for c in plan.hold]
+                    account.id, [ledger_entry(c, "baseline", now) for c in plan.hold]
                 )
             for sent_id, counts in plan.count_updates:
                 self._store.update_counts(sent_id, counts)
