@@ -1,0 +1,115 @@
+{%- from "_icons.html" import icon -%}
+{%- set nav_items = [("all", "/all", "nav.all"), ("history", "/history", "nav.history"), ("settings", "/settings", "nav.settings")] -%}
+{#- Keep in sync with --bg in static/css/tokens.css. -#}
+{%- set theme_colors = {"light": "#f7f1ea", "dark": "#16120f"} -%}
+{%- macro prefs_buttons(menu=false) -%}
+<form method="post" action="/prefs" hx-post="/prefs" hx-swap="none" class="contents">
+  <button type="submit" name="theme" value="{{ next_theme }}"
+          class="{{ 'menu-item' if menu else 'btn-icon' }}"
+          aria-label="{{ t('theme.switch', current=t('theme.' ~ theme), next=t('theme.' ~ next_theme)) }}"
+          title="{{ t('theme.switch', current=t('theme.' ~ theme), next=t('theme.' ~ next_theme)) }}">
+    {{ icon(theme) }}{% if menu %}<span>{{ t('theme.label') }}: {{ t('theme.' ~ theme) }}</span>{% endif %}
+  </button>
+  <button type="submit" name="lang" value="{{ 'en' if lang == 'it' else 'it' }}"
+          class="{{ 'menu-item' if menu else 'btn-icon' }}"
+          aria-label="{{ t('lang.switch') }}" title="{{ t('lang.switch') }}">
+    {%- if menu %}{{ icon("globe") }}<span>{{ t('lang.switch') }}</span>
+    {%- else %}<span class="text-xs font-bold tracking-wide">{{ t('lang.short') }}</span>{% endif -%}
+  </button>
+</form>
+{%- endmacro -%}
+<!DOCTYPE html>
+<html lang="{{ lang }}" data-theme="{{ theme }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{% block title %}{{ t('app.title') }}{% endblock %}</title>
+  {%- if theme == "system" %}
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var query = window.matchMedia("(prefers-color-scheme: dark)");
+      var apply = function () { root.setAttribute("data-theme", query.matches ? "dark" : "light"); };
+      apply();
+      query.addEventListener("change", apply);
+    })();
+  </script>
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="{{ theme_colors.light }}">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="{{ theme_colors.dark }}">
+  {%- else %}
+  <meta name="theme-color" content="{{ theme_colors[theme] }}">
+  {%- endif %}
+  <link rel="stylesheet" href="/static/css/app.css?v={{ version }}">
+  <link rel="icon" type="image/svg+xml" href="/static/img/logo.svg">
+  <script src="/static/js/htmx.min.js" defer></script>
+  <script src="/static/js/app.js?v={{ version }}" defer></script>
+</head>
+<body class="min-h-dvh">
+  <a href="#main" class="skip-link">{{ t('a11y.skip') }}</a>
+
+  <header class="safe-top sticky top-0 z-30 border-b border-border bg-bg">
+    <div class="flex h-14 items-center gap-1 pl-3 pr-1 sm:pl-4 sm:pr-2">
+      <a href="/all" class="mr-auto flex min-h-11 min-w-0 items-center gap-2.5 rounded-xl pr-2">
+        <img src="/static/img/logo.svg" alt="" class="h-8 w-8 shrink-0" width="32" height="32">
+        <span class="truncate text-lg font-semibold tracking-tight">{{ t('app.title') }}</span>
+      </a>
+      {% include "_status_chip.html" %}
+      <button type="button" class="btn-icon" hx-post="/refresh" hx-target="#status-chip" hx-swap="outerHTML"
+              aria-label="{{ t('refresh.button') }}" title="{{ t('refresh.button') }}">
+        {{ icon("refresh") }}
+      </button>
+      <div class="hidden items-center md:flex">{{ prefs_buttons() }}</div>
+      <details class="menu relative md:hidden">
+        <summary class="btn-icon cursor-pointer list-none" aria-label="{{ t('a11y.menu') }}" title="{{ t('a11y.menu') }}">
+          {{ icon("more") }}
+        </summary>
+        <div class="absolute right-1 top-full z-40 mt-2 flex w-64 flex-col gap-1 rounded-2xl border border-border bg-surface p-2 shadow-xl">
+          {{ prefs_buttons(menu=true) }}
+        </div>
+      </details>
+    </div>
+  </header>
+
+  <nav aria-label="{{ t('nav.label') }}"
+       class="fixed bottom-0 left-0 top-14 z-20 hidden w-60 flex-col gap-1 border-r border-border bg-surface p-3 md:flex">
+    {%- for key, href, label in nav_items %}
+    <a href="{{ href }}" class="side-item"{% if nav_active == key %} aria-current="page"{% endif %}>
+      {{ icon(key) }}<span>{{ t(label) }}</span>
+    </a>
+    {%- endfor %}
+  </nav>
+
+  <div class="md:pl-60">
+    <main id="main" tabindex="-1" class="pb-nav mx-auto max-w-screen-2xl px-3 pt-4 outline-none sm:px-4 md:pb-10 lg:px-6">
+      {%- if source_errors %}
+      <div role="alert" class="mb-4 flex gap-3 rounded-2xl border border-danger bg-surface p-4">
+        <span class="text-danger">{{ icon("alert", "mt-0.5 h-5 w-5 shrink-0") }}</span>
+        <div class="min-w-0">
+          <p class="font-semibold">{{ t('errors.title') }}</p>
+          <ul class="mt-1 space-y-0.5 text-sm text-muted">
+            {%- for name, error in source_errors %}
+            <li class="break-words"><span class="font-medium text-text">{{ name }}</span>: {{ error }}</li>
+            {%- endfor %}
+          </ul>
+        </div>
+      </div>
+      {%- endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  <nav aria-label="{{ t('nav.label') }}"
+       class="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface md:hidden">
+    <ul class="grid grid-cols-3">
+      {%- for key, href, label in nav_items %}
+      <li>
+        <a href="{{ href }}" class="bottom-item"{% if nav_active == key %} aria-current="page"{% endif %}>
+          <span class="bottom-pill">{{ icon(key) }}</span>
+          <span>{{ t(label) }}</span>
+        </a>
+      </li>
+      {%- endfor %}
+    </ul>
+  </nav>
+</body>
+</html>

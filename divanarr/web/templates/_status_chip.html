@@ -1,0 +1,16 @@
+{%- set when = ago(last_refresh) -%}
+<span id="status-chip"
+      hx-get="/status-chip" hx-trigger="every {{ '5s' if refreshing else '60s' }}" hx-swap="outerHTML"
+      role="status"
+      title="{{ t('status.last_refresh', when=when) }}{% if source_errors %} · {{ t('status.has_errors') }}{% endif %}"
+      class="chip {{ 'text-danger' if source_errors and not refreshing else 'text-muted' }}">
+  {%- if refreshing %}
+  {%- from "_icons.html" import icon %}
+  {{ icon("spinner", "h-3.5 w-3.5 motion-safe:animate-spin text-accent") }}
+  <span>{{ t('status.refreshing') }}</span>
+  {%- else %}
+  <span class="h-2 w-2 shrink-0 rounded-full {{ 'bg-danger' if source_errors else ('bg-ok' if last_refresh else 'bg-muted') }}" aria-hidden="true"></span>
+  <span><span class="sr-only">{{ t('status.last_refresh', when='') }}</span>{{ when }}</span>
+  {%- if source_errors %}<span class="sr-only">. {{ t('status.has_errors') }}</span>{% endif %}
+  {%- endif %}
+</span>

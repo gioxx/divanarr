@@ -1,0 +1,125 @@
+import re
+
+from fastapi.testclient import TestClient
+
+from divanarr import __version__, i18n
+
+
+def _html_tag(body: str) -> str:
+    match = re.search(r"<html[^>]*>", body)
+    assert match
+    return match.group(0)
+
+
+def test_healthz(client: TestClient) -> None:
+    response = client.get("/healthz")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "version": __version__}
+
+
+def test_root_redirects_to_all(client: TestClient) -> None:
+    response = client.get("/", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"] == "/all"
+
+
+def test_lang_from_accept_language(client: TestClient) -> None:
+    response = client.get("/_shell", headers={"Accept-Language": "it-IT,it;q=0.9,en;q=0.8"})
+    assert response.status_code == 200
+    assert 'lang="it"' in _html_tag(response.text)
+    english = client.get("/_shell", headers={"Accept-Language": "de-DE,en;q=0.5"})
+    assert 'lang="en"' in _html_tag(english.text)
+
+
+def test_lang_cookie_overrides_header(client: TestClient) -> None:
+    client.cookies.set("lang", "en")
+    response = client.get("/_shell", headers={"Accept-Language": "it-IT"})
+    assert 'lang="en"' in _html_tag(response.text)
+
+
+def test_theme_cookie_sets_data_theme(client: TestClient) -> None:
+    assert 'data-theme="system"' in _html_tag(client.get("/_shell").text)
+    client.cookies.set("theme", "dark")
+    assert 'data-theme="dark"' in _html_tag(client.get("/_shell").text)
+    client.cookies.set("theme", "bogus")
+    assert 'data-theme="system"' in _html_tag(client.get("/_shell").text)
+
+
+def test_shell_has_css_nav_and_skip_link(client: TestClient) -> None:
+    body = client.get("/_shell").text
+    assert '<link rel="stylesheet" href="/static/css/app.css' in body
+    assert 'href="#main"' in body
+    for path in ("/all", "/history", "/settings"):
+        assert f'href="{path}"' in body
+
+
+def test_prefs_sets_cookies(client: TestClient) -> None:
+    response = client.post("/prefs", data={"theme": "dark", "lang": "it"})
+    assert response.status_code == 204
+    assert response.headers["hx-refresh"] == "true"
+    cookies = response.headers.get_list("set-cookie")
+    theme = next(c for c in cookies if c.startswith("theme="))
+    lang = next(c for c in cookies if c.startswith("lang="))
+    for cookie, value in ((theme, "theme=dark"), (lang, "lang=it")):
+        assert cookie.startswith(value + ";")
+        assert "Max-Age=31536000" in cookie
+        assert "SameSite=lax" in cookie or "SameSite=Lax" in cookie
+    page = client.get("/_shell")
+    assert 'data-theme="dark"' in _html_tag(page.text)
+    assert 'lang="it"' in _html_tag(page.text)
+
+
+def test_prefs_rejects_invalid_values(client: TestClient) -> None:
+    response = client.post("/prefs", data={"theme": "neon"})
+    assert response.status_code == 400
+    assert "set-cookie" not in response.headers
+
+
+def test_poster_invalid_ref_returns_placeholder_svg(client: TestClient) -> None:
+    response = client.get("/poster", params={"r": "foo:bar"})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/svg+xml")
+    assert response.headers["cache-control"] == "public, max-age=86400"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.content.startswith(b"<svg")
+
+
+def test_poster_missing_ref_is_400(client: TestClient) -> None:
+    assert client.get("/poster").status_code == 400
+
+
+def test_status_chip_shows_never_without_runs(client: TestClient) -> None:
+    client.cookies.set("lang", "en")
+    response = client.get("/status-chip")
+    assert response.status_code == 200
+    assert 'id="status-chip"' in response.text
+    assert i18n.t("en", "status.never") in response.text
+    assert 'hx-trigger="every 60s"' in response.text
+
+
+def test_refresh_returns_202(client: TestClient) -> None:
+    assert client.post("/refresh").status_code == 202
+    htmx = client.post("/refresh", headers={"HX-Request": "true"})
+    assert htmx.status_code == 202
+    assert 'id="status-chip"' in htmx.text
+
+
+def test_source_errors_show_banner(client: TestClient) -> None:
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    client.app.state.repo.record_run("plex", now, now, False, "plex exploded", 0)
+    body = client.get("/_shell").text
+    assert "plex exploded" in body
+    assert 'role="alert"' in body
+
+
+def test_missing_it_key_falls_back_to_en(monkeypatch) -> None:
+    monkeypatch.setitem(i18n._CATALOGS, "en", {"only.en": "English {n}"})
+    monkeypatch.setitem(i18n._CATALOGS, "it", {})
+    assert i18n.t("it", "only.en", n=3) == "English 3"
+    assert i18n.t("en", "nowhere.key") == "nowhere.key"
+
+
+def test_locales_have_same_keys() -> None:
+    assert set(i18n._CATALOGS["en"]) == set(i18n._CATALOGS["it"])

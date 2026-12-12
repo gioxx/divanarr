@@ -1,0 +1,71 @@
+"""Request helpers shared by every route: language, theme, HTMX detection, rendering."""
+
+from __future__ import annotations
+
+from functools import partial
+from pathlib import Path
+from typing import Literal
+
+from fastapi import Request
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+
+from divanarr import __version__, i18n
+
+Lang = Literal["it", "en"]
+Theme = Literal["light", "dark", "system"]
+THEMES: tuple[Theme, ...] = ("system", "light", "dark")
+
+templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+
+
+def lang(request: Request) -> Lang:
+    cookie = request.cookies.get("lang")
+    if cookie in i18n.LANGS:
+        return cookie
+    accept = request.headers.get("accept-language", "").strip().lower()
+    return "it" if accept.startswith("it") else "en"
+
+
+def theme(request: Request) -> Theme:
+    cookie = request.cookies.get("theme")
+    return cookie if cookie in THEMES else "system"
+
+
+def next_theme(current: Theme) -> Theme:
+    return THEMES[(THEMES.index(current) + 1) % len(THEMES)]
+
+
+def is_htmx(request: Request) -> bool:
+    return request.headers.get("hx-request") == "true"
+
+
+def source_errors(request: Request) -> list[tuple[str, str]]:
+    runs = request.app.state.repo.last_runs()
+    return [
+        (name, run["error"] or "")
+        for name, run in sorted(runs.items())
+        if not run["ok"]
+    ]
+
+
+def render(
+    request: Request, template: str, *, status_code: int = 200, **ctx
+) -> HTMLResponse:
+    current_lang = lang(request)
+    current_theme = theme(request)
+    state = request.app.state
+    context = {
+        "t": partial(i18n.t, current_lang),
+        "ago": partial(i18n.relative_time, current_lang),
+        "lang": current_lang,
+        "theme": current_theme,
+        "next_theme": next_theme(current_theme),
+        "version": __version__,
+        "nav_active": request.url.path.strip("/").split("/")[0],
+        "last_refresh": state.repo.last_success_at(),
+        "refreshing": state.refresher.running,
+        "source_errors": source_errors(request),
+    }
+    context.update(ctx)
+    return templates.TemplateResponse(request, template, context, status_code=status_code)

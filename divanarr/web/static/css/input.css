@@ -1,0 +1,81 @@
+@import "./tokens.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-bg font-sans text-text antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+}
+
+@layer components {
+  .safe-top {
+    padding-top: env(safe-area-inset-top);
+  }
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  /* Room for the fixed bottom nav (64px) plus the home indicator area. */
+  .pb-nav {
+    padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+  }
+  .tint-accent {
+    background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+
+  .skip-link {
+    @apply fixed left-3 top-3 z-50 -translate-y-24 rounded-xl bg-accent px-4 py-3 font-semibold text-accent-text transition-transform focus:translate-y-0;
+  }
+
+  .btn-icon {
+    @apply inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-2 hover:text-text;
+  }
+
+  .chip {
+    @apply inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-surface-2 px-2.5 text-[13px] font-medium;
+  }
+
+  .menu-item {
+    @apply flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-medium hover:bg-surface-2;
+  }
+
+  .side-item {
+    @apply flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium text-muted transition-colors hover:bg-surface-2 hover:text-text;
+  }
+  .side-item[aria-current="page"] {
+    @apply tint-accent font-semibold text-text;
+  }
+  .side-item[aria-current="page"] svg {
+    @apply text-accent;
+  }
+
+  .bottom-item {
+    @apply flex min-h-16 flex-col items-center justify-center gap-0.5 text-xs font-medium text-muted;
+  }
+  .bottom-pill {
+    @apply flex h-8 w-14 items-center justify-center rounded-full transition-colors;
+  }
+  .bottom-item[aria-current="page"] {
+    @apply font-semibold text-text;
+  }
+  .bottom-item[aria-current="page"] .bottom-pill {
+    @apply tint-accent text-accent;
+  }
+
+  details.menu[open] > summary {
+    @apply bg-surface-2 text-text;
+  }
+}

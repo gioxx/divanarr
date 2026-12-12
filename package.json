@@ -1,0 +1,11 @@
+{
+  "name": "divanarr-css",
+  "private": true,
+  "description": "Tailwind build for the Divanarr web UI",
+  "scripts": {
+    "build:css": "tailwindcss -c tailwind.config.js -i divanarr/web/static/css/input.css -o divanarr/web/static/css/app.css --minify"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.17"
+  }
+}
