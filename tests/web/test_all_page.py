@@ -86,7 +86,7 @@ def test_movies_tab_lists_common_movie(seeded: TestClient) -> None:
     body = seeded.get("/all").text
     assert "The Matrix" in body
     assert "1999" in body
-    assert "1 h 52 m" in body
+    assert "1\u00a0h\u00a052\u00a0m" in body
     assert "8.2" in body
     assert "Alien" not in body
 
@@ -94,7 +94,7 @@ def test_movies_tab_lists_common_movie(seeded: TestClient) -> None:
 def test_seasons_tab_lists_complete_season(seeded: TestClient) -> None:
     body = seeded.get("/all", params={"tab": "seasons"}).text
     assert "Space Show" in body
-    assert "S02 · 8 ep · 5 h 20 m" in body
+    assert "S02 · 8\u00a0ep · 5\u00a0h\u00a020\u00a0m" in body
     assert 'aria-current="page"' in body
 
 
@@ -175,3 +175,12 @@ def test_nav_marks_all_current(seeded: TestClient) -> None:
     body = seeded.get("/all").text
     assert 'href="/all" class="side-item" aria-current="page"' in body
     assert 'href="/all" class="bottom-item" aria-current="page"' in body
+
+
+def test_heading_order_has_no_skips(seeded: TestClient) -> None:
+    import re
+
+    for params in ({}, {"tab": "seasons"}):
+        levels = [int(n) for n in re.findall(r"<h([1-6])[ >]", seeded.get("/all", params=params).text)]
+        assert levels[0] == 1 and len(levels) > 1, params
+        assert all(b - a <= 1 for a, b in zip(levels, levels[1:])), (params, levels)

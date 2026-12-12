@@ -5,6 +5,9 @@ from __future__ import annotations
 import unicodedata
 
 
+NBSP = "\u00a0"  # keeps a value ("6 h 16 m") on one line
+
+
 def fold(text: str) -> str:
     """Case- and accent-insensitive form of `text` for substring matching."""
     decomposed = unicodedata.normalize("NFKD", text)
@@ -18,8 +21,8 @@ def fmt_duration(minutes: int | None) -> str:
         return ""
     hours, rest = divmod(int(minutes), 60)
     if not hours:
-        return f"{rest} m"
-    return f"{hours} h" if not rest else f"{hours} h {rest} m"
+        return f"{rest}{NBSP}m"
+    return f"{hours}{NBSP}h" if not rest else f"{hours}{NBSP}h{NBSP}{rest}{NBSP}m"
 
 
 def fmt_rating(rating: float | None) -> str:

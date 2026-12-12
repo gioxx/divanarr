@@ -2,7 +2,7 @@
 <ul class="poster-grid">
   {%- for s in seasons %}
   {%- call card(s.poster, s.show_title) %}
-  <p>S{{ '%02d' % s.season }} · {{ s.episode_count }} {{ t('all.ep') }}{% if s.runtime_minutes %} · {{ s.runtime_minutes | duration }}{% endif %}</p>
+  <p>S{{ '%02d' % s.season }} · {{ s.episode_count }} {{ t('all.ep') }}{% if s.runtime_minutes %} · {{ s.runtime_minutes | duration }}{% endif %}</p>
   {%- endcall %}
   {%- endfor %}
 </ul>

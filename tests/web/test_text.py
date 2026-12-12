@@ -13,7 +13,7 @@ def test_fold_strips_accents_and_case(raw: str, expected: str) -> None:
 
 @pytest.mark.parametrize(
     ("minutes", "expected"),
-    [(None, ""), (0, ""), (52, "52 m"), (112, "1 h 52 m"), (120, "2 h"), (370, "6 h 10 m")],
+    [(None, ""), (0, ""), (52, "52\u00a0m"), (112, "1\u00a0h\u00a052\u00a0m"), (120, "2\u00a0h"), (370, "6\u00a0h\u00a010\u00a0m")],
 )
 def test_fmt_duration(minutes: int | None, expected: str) -> None:
     assert fmt_duration(minutes) == expected
