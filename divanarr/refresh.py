@@ -112,18 +112,20 @@ class Refresher:
             for account in accounts:
                 facts[account.id] = await source.watched(account)
             seasons = await source.seasons()
+            total = sum(len(v) for v in facts.values())
+            # One transaction, no awaits inside: readers see all of it or none of it.
+            with self._repo.transaction():
+                self._repo.upsert_accounts(accounts, started)
+                for account_id, account_facts in facts.items():
+                    self._repo.replace_facts(account_id, account_facts)
+                self._repo.replace_seasons(source.name, seasons)
+                self._repo.record_run(source.name, started, _now(), True, None, total)
         except Exception as exc:
             logger.exception("source %s failed", source.name)
             error = str(exc)[:ERROR_MAX_LENGTH]
             self._repo.record_run(source.name, started, _now(), False, error, 0)
             per_source[source.name] = (False, error, 0)
             return None
-        self._repo.upsert_accounts(accounts, started)
-        for account_id, account_facts in facts.items():
-            self._repo.replace_facts(account_id, account_facts)
-        self._repo.replace_seasons(source.name, seasons)
-        total = sum(len(v) for v in facts.values())
-        self._repo.record_run(source.name, started, _now(), True, None, total)
         per_source[source.name] = (True, None, total)
         return accounts
 
@@ -150,8 +152,11 @@ class Refresher:
                 if index.title_id(ids, "show") in known:
                     continue
                 fallback.extend(await source.show_seasons(media_id, ids, title))
-            self._repo.replace_seasons("tracearr", fallback)
-            self._repo.record_run(FALLBACK_RUN_NAME, started, _now(), True, None, len(fallback))
+            with self._repo.transaction():
+                self._repo.replace_seasons("tracearr", fallback)
+                self._repo.record_run(
+                    FALLBACK_RUN_NAME, started, _now(), True, None, len(fallback)
+                )
         except Exception as exc:
             logger.exception("tracearr season fallback failed")
             self._repo.record_run(

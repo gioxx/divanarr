@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import contextlib
+import functools
 import json
 import sqlite3
+import threading
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
 
@@ -96,14 +100,53 @@ def _parse_utc(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value).astimezone(UTC)
 
 
+_M = TypeVar("_M", bound=Callable[..., Any])
+
+
+def _locked(method: _M) -> _M:
+    @functools.wraps(method)
+    def wrapper(self: Repo, *args: Any, **kwargs: Any) -> Any:
+        with self.lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper  # type: ignore[return-value]
+
+
 class Repo:
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    """Data access over one shared connection.
+
+    The connection is used from the event loop and from threadpool routes. Every
+    method holds `lock` for its whole run, so no caller sees another's uncommitted
+    statements. `transaction()` groups several write methods into one commit.
+    """
+
+    def __init__(self, conn: sqlite3.Connection, lock: threading.RLock | None = None) -> None:
         self._conn = conn
+        self.lock = lock if lock is not None else threading.RLock()
+        self._depth = 0
+
+    @contextlib.contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Hold the lock and commit once at the end (roll back on error); nests."""
+        with self.lock:
+            if self._depth:
+                self._depth += 1
+                try:
+                    yield
+                finally:
+                    self._depth -= 1
+                return
+            self._depth = 1
+            try:
+                with self._conn:
+                    yield
+            finally:
+                self._depth = 0
 
     def upsert_accounts(self, accounts: list[SourceAccount], seen_at: datetime) -> None:
         seen = _utc_iso(seen_at)
         rows = [(a.id, a.source, a.username, a.server_type, int(a.direct), seen) for a in accounts]
-        with self._conn:
+        with self.transaction():
             self._conn.executemany(
                 """
                 INSERT INTO accounts (id, source, username, server_type, direct, last_seen)
@@ -117,6 +160,7 @@ class Repo:
                 rows,
             )
 
+    @_locked
     def list_accounts(self) -> list[SourceAccount]:
         rows = self._conn.execute(
             "SELECT id, source, username, server_type, direct FROM accounts ORDER BY id"
@@ -153,7 +197,7 @@ class Repo:
             )
             for f in facts
         ]
-        with self._conn:
+        with self.transaction():
             self._conn.execute("DELETE FROM watch_facts WHERE account_id = ?", (account_id,))
             self._conn.executemany(
                 """
@@ -165,6 +209,7 @@ class Repo:
                 rows,
             )
 
+    @_locked
     def all_facts(self) -> list[WatchFact]:
         rows = self._conn.execute("SELECT * FROM watch_facts ORDER BY rowid").fetchall()
         return [
@@ -191,7 +236,7 @@ class Repo:
             (s.show_ids.to_json(), s.show_title, s.season, s.episode_count, s.source, s.poster)
             for s in seasons
         ]
-        with self._conn:
+        with self.transaction():
             self._conn.execute("DELETE FROM seasons WHERE source = ?", (source,))
             self._conn.executemany(
                 """
@@ -201,6 +246,7 @@ class Repo:
                 rows,
             )
 
+    @_locked
     def all_seasons(self) -> list[SeasonInfo]:
         rows = self._conn.execute("SELECT * FROM seasons ORDER BY rowid").fetchall()
         return [
@@ -215,6 +261,7 @@ class Repo:
             for r in rows
         ]
 
+    @_locked
     def kv_get(self, key: str, default: Any) -> Any:
         row = self._conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
         if row is None:
@@ -222,7 +269,7 @@ class Repo:
         return json.loads(row["value"])
 
     def kv_set(self, key: str, value: Any) -> None:
-        with self._conn:
+        with self.transaction():
             self._conn.execute(
                 "INSERT INTO kv (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -238,7 +285,7 @@ class Repo:
         error: str | None,
         facts: int,
     ) -> None:
-        with self._conn:
+        with self.transaction():
             self._conn.execute(
                 """
                 INSERT INTO refresh_runs (source, started_at, finished_at, ok, error, facts)
@@ -247,6 +294,7 @@ class Repo:
                 (source, _utc_iso(started_at), _utc_iso(finished_at), int(ok), error, facts),
             )
 
+    @_locked
     def last_runs(self) -> dict[str, dict]:
         rows = self._conn.execute(
             """
@@ -266,6 +314,7 @@ class Repo:
             for r in rows
         }
 
+    @_locked
     def last_success_at(self) -> datetime | None:
         rows = self._conn.execute(
             "SELECT finished_at FROM refresh_runs WHERE ok = 1"
@@ -274,21 +323,23 @@ class Repo:
         return max(finished, default=None)
 
     def create_person(self, name: str) -> int:
-        with self._conn:
+        with self.transaction():
             cur = self._conn.execute("INSERT INTO people (name) VALUES (?)", (name,))
         assert cur.lastrowid is not None
         return cur.lastrowid
 
+    @_locked
     def list_people(self) -> list[tuple[int, str]]:
         rows = self._conn.execute("SELECT id, name FROM people ORDER BY id").fetchall()
         return [(r["id"], r["name"]) for r in rows]
 
+    @_locked
     def person_accounts(self) -> dict[str, int]:
         rows = self._conn.execute("SELECT account_id, person_id FROM person_accounts").fetchall()
         return {r["account_id"]: r["person_id"] for r in rows}
 
     def assign_account(self, account_id: str, person_id: int) -> None:
-        with self._conn:
+        with self.transaction():
             self._conn.execute(
                 """
                 INSERT INTO person_accounts (account_id, person_id) VALUES (?, ?)
@@ -298,10 +349,10 @@ class Repo:
             )
 
     def rename_person(self, person_id: int, name: str) -> bool:
-        with self._conn:
+        with self.transaction():
             cur = self._conn.execute("UPDATE people SET name = ? WHERE id = ?", (name, person_id))
         return cur.rowcount > 0
 
     def delete_person(self, person_id: int) -> None:
-        with self._conn:
+        with self.transaction():
             self._conn.execute("DELETE FROM people WHERE id = ?", (person_id,))

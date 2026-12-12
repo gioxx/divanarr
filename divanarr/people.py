@@ -38,6 +38,10 @@ class PeopleService:
         self._repo = repo
 
     def sync_new_accounts(self) -> None:
+        with self._repo.transaction():
+            self._sync_new_accounts()
+
+    def _sync_new_accounts(self) -> None:
         assigned = self._repo.person_accounts()
         person_by_name: dict[str, int] = {}
         for person_id, name in self._repo.list_people():
@@ -61,6 +65,10 @@ class PeopleService:
             raise ValueError(f"unknown person: {person_id}")
 
     def move_account(self, account_id: str, person_id: int | None) -> None:
+        with self._repo.transaction():
+            self._move_account(account_id, person_id)
+
+    def _move_account(self, account_id: str, person_id: int | None) -> None:
         accounts = {a.id: a for a in self._repo.list_accounts()}
         if account_id not in accounts:
             raise ValueError(f"unknown account: {account_id}")
@@ -80,9 +88,10 @@ class PeopleService:
         return [p.id for p in self.list() if p.household]
 
     def set_monitored(self, ids: list[int]) -> None:
-        existing = {pid for pid, _ in self._repo.list_people()}
-        kept = list(dict.fromkeys(pid for pid in ids if pid in existing))
-        self._repo.kv_set(MONITORED_KEY, kept)
+        with self._repo.transaction():
+            existing = {pid for pid, _ in self._repo.list_people()}
+            kept = list(dict.fromkeys(pid for pid in ids if pid in existing))
+            self._repo.kv_set(MONITORED_KEY, kept)
 
     def _delete_empty_people(self) -> None:
         used = set(self._repo.person_accounts().values())

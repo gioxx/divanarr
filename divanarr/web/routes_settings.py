@@ -9,6 +9,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import threading
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -143,12 +144,13 @@ def clear_posters(request: Request) -> Response:
     return _done(request, "cleared")
 
 
-def _backup_bytes(conn: sqlite3.Connection) -> bytes:
+def _backup_bytes(conn: sqlite3.Connection, lock: threading.RLock) -> bytes:
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / DB_NAME
         dest = sqlite3.connect(target)
         try:
-            conn.backup(dest)
+            with lock:
+                conn.backup(dest)
             dest.execute("PRAGMA journal_mode = DELETE")
         finally:
             dest.close()
@@ -160,7 +162,8 @@ def _backup_bytes(conn: sqlite3.Connection) -> bytes:
 
 @router.get("/settings/backup")
 def backup(request: Request) -> Response:
-    payload = _backup_bytes(request.app.state.conn)
+    state = request.app.state
+    payload = _backup_bytes(state.conn, state.repo.lock)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
     return Response(
         payload,
@@ -264,11 +267,11 @@ def _remove_sidecars(db_path: Path) -> None:
         Path(f"{db_path}{suffix}").unlink(missing_ok=True)
 
 
-def _open_state(db_path: Path):
+def _open_state(db_path: Path, lock: threading.RLock):
     conn = connect(db_path)
     try:
         migrate(conn)
-        repo = Repo(conn)
+        repo = Repo(conn, lock)
         people = PeopleService(repo)
         return conn, repo, people, build_catalog(repo, people)
     except Exception:
@@ -304,11 +307,20 @@ def _make_prev(db_path: Path, prev: Path) -> None:
 def _swap_database(app, db_path: Path, staged: Path) -> None:
     """Replace the live database file and reconnect, rolling back on failure.
 
-    The refresher lock must be held. The old file is kept as `.prev` until the new
-    one is open, migrated and has produced a catalog. `.prev` is only removed once it
-    is no longer the sole copy of the original data.
+    The refresher lock must be held. The repo lock is held for the whole swap, so no
+    threadpool request uses the connection while it is closed and replaced. The old
+    file is kept as `.prev` until the new one is open, migrated and has produced a
+    catalog. `.prev` is only removed once it is no longer the sole copy of the
+    original data.
     """
+    lock = app.state.repo.lock
+    with lock:
+        _swap_database_locked(app, db_path, staged, lock)
+
+
+def _swap_database_locked(app, db_path: Path, staged: Path, lock: threading.RLock) -> None:
     prev = db_path.with_name(db_path.name + ".prev")
+    app.state.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     app.state.conn.close()
     replaced = False
     try:
@@ -318,7 +330,7 @@ def _swap_database(app, db_path: Path, staged: Path) -> None:
         os.replace(staged, db_path)
         replaced = True
         _fsync_path(db_path.parent)
-        opened = _open_state(db_path)
+        opened = _open_state(db_path, lock)
     except Exception as exc:
         logger.exception("restore failed, rolling back")
         try:
@@ -327,7 +339,7 @@ def _swap_database(app, db_path: Path, staged: Path) -> None:
             else:
                 prev.unlink(missing_ok=True)  # live file untouched; prev is only a copy
             _remove_sidecars(db_path)
-            _assign_state(app, _open_state(db_path))
+            _assign_state(app, _open_state(db_path, lock))
         except Exception:
             logger.critical(
                 "rollback after failed restore failed (original error: %r); "

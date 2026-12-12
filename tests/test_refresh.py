@@ -220,3 +220,62 @@ async def test_tracearr_seasons_run_records_seasons_fetched(repo):
     )
     await _make(repo, [tr], []).run()
     assert repo.last_runs()["tracearr-seasons"]["facts"] == 2
+
+
+async def test_readers_in_threads_never_see_a_half_written_refresh(repo):
+    import threading
+
+    old = {"alice": [_fact("jellyfin-alice", "Old A", 1)], "bob": [_fact("jellyfin-bob", "Old B", 2)]}
+    new = {"alice": [_fact("jellyfin-alice", "New A", 3)], "bob": [_fact("jellyfin-bob", "New B", 4)]}
+    jf = FakeSource("jellyfin", ["alice", "bob"], old)
+    refresher = _make(repo, [jf], [])
+    await refresher.run()
+    jf.facts_by_user = new
+
+    mid_write = threading.Event()
+    reader_done = threading.Event()
+    seen: list[set[str]] = []
+    real_replace = repo.replace_facts
+
+    def replace_and_pause(account_id, facts):
+        real_replace(account_id, facts)
+        if not mid_write.is_set():
+            mid_write.set()
+            # Give the reader every chance to run while the write is half done.
+            reader_done.wait(timeout=0.3)
+
+    def reader():
+        mid_write.wait(timeout=5)
+        seen.append({f.title for f in repo.all_facts()})
+        reader_done.set()
+
+    repo.replace_facts = replace_and_pause
+    thread = threading.Thread(target=reader)
+    thread.start()
+    await refresher.run()
+    thread.join(timeout=5)
+    assert seen and seen[0] in ({"Old A", "Old B"}, {"New A", "New B"})
+
+
+async def test_database_error_records_failed_run_and_later_sources_still_run(repo):
+    old = _fact("jellyfin-alice", "Old", 1)
+    jf = FakeSource("jellyfin", ["alice"], {"alice": [old]})
+    px = FakeSource("plex", ["bob"], {"bob": [_fact("plex-bob", "PB", 2)]})
+    done: list[int] = []
+    refresher = _make(repo, [jf, px], done)
+    await refresher.run()
+    repo._conn.execute(
+        "CREATE TRIGGER boom BEFORE INSERT ON watch_facts WHEN NEW.title = 'Boom' "
+        "BEGIN SELECT RAISE(ABORT, 'db boom'); END"
+    )
+    jf.facts_by_user = {"alice": [_fact("jellyfin-alice", "Boom", 3)]}
+    px.facts_by_user = {"bob": [_fact("plex-bob", "PB2", 4)]}
+    report = await refresher.run()
+    assert report.per_source["jellyfin"][0] is False
+    assert "db boom" in report.per_source["jellyfin"][1]
+    assert report.per_source["plex"] == (True, None, 1)
+    runs = repo.last_runs()
+    assert runs["jellyfin"]["ok"] is False and runs["plex"]["ok"] is True
+    titles = {f.account_id: f.title for f in repo.all_facts()}
+    assert titles == {"jellyfin-alice": "Old", "plex-bob": "PB2"}
+    assert done == [1, 1]

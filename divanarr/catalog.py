@@ -293,12 +293,14 @@ class Catalog:
 
 
 def build_catalog(repo: Repo, people: PeopleService) -> Catalog:
+    with repo.lock:  # one consistent snapshot of people, facts and seasons
+        everyone = people.list()
+        facts = repo.all_facts()
+        seasons_in = repo.all_seasons()
     owner: dict[str, tuple[int, SourceAccount]] = {}
-    for person in people.list():
+    for person in everyone:
         for account in person.accounts:
             owner[account.id] = (person.id, account)
-    facts = repo.all_facts()
-    seasons_in = repo.all_seasons()
 
     movie_index, show_index = TitleIndex(), TitleIndex()
     owned: list[_F] = []
@@ -363,7 +365,7 @@ def build_catalog(repo: Repo, people: PeopleService) -> Catalog:
         )
 
     return Catalog(
-        person_ids={p.id for p in people.list()},
+        person_ids={p.id for p in everyone},
         movies=movies,
         shows=shows,
         show_facts=show_facts,

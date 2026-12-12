@@ -422,3 +422,44 @@ def test_move_select_has_disabled_placeholder(seeded: TestClient) -> None:
     seeded.cookies.set("lang", "it")
     assert "Sposta in…" in seeded.get("/settings").text
     assert seeded.post("/settings/accounts/plex-bob/move", data={"person_id": ""}).status_code == 400
+
+
+def test_backup_waits_for_the_repo_lock(seeded: TestClient) -> None:
+    import threading
+
+    from divanarr.web import routes_settings
+
+    state = seeded.app.state
+    holding, release = threading.Event(), threading.Event()
+    done = threading.Event()
+
+    def holder():
+        with state.repo.lock:
+            holding.set()
+            release.wait(timeout=5)
+
+    def backup():
+        routes_settings._backup_bytes(state.conn, state.repo.lock)
+        done.set()
+
+    threads = [threading.Thread(target=holder), threading.Thread(target=backup)]
+    threads[0].start()
+    holding.wait(timeout=5)
+    threads[1].start()
+    assert not done.wait(timeout=0.2)
+    release.set()
+    assert done.wait(timeout=5)
+    for thread in threads:
+        thread.join(timeout=5)
+
+
+def test_restore_checkpoints_wal_and_keeps_the_shared_lock(seeded: TestClient) -> None:
+    state = seeded.app.state
+    backup = _backup(seeded)
+    old_lock = state.repo.lock
+    statements: list[str] = []
+    state.conn.set_trace_callback(statements.append)
+    assert _restore(seeded, backup).status_code == 303
+    assert "PRAGMA wal_checkpoint(TRUNCATE)" in statements
+    assert state.repo.lock is old_lock
+
