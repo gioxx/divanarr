@@ -9,6 +9,11 @@ succeeded; otherwise they wait for the next successful run. On a Trakt or
 network error the run is recorded with the error kind and status (never tokens
 or bodies) and the counts actually sent, and the next account runs. Any other
 error is logged and recorded as `internal:None`.
+
+The backlog (titles older than the account's baseline) is never sent by `run()`.
+`preview_backlog()` lists it, minus what Trakt already has, and `send_backlog()`
+sends what the user kept. Both are explicit user actions, so they work on a
+disabled account too.
 """
 
 from __future__ import annotations
@@ -18,20 +23,22 @@ import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator, Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
 from divanarr.config import Settings
 from divanarr.db import Repo
-from divanarr.models import Play, WatchFact
+from divanarr.models import ExternalIds, Play, WatchFact
 from divanarr.people import PeopleService
 from divanarr.trakt.client import Tokens, TraktClient, TraktError
 from divanarr.trakt.planner import (
+    EXCLUDED,
     TRACEARR_PREFIX,
     Candidate,
+    Plan,
     display_name,
     ids_json,
     payload,
@@ -97,6 +104,61 @@ def _is_not_found(cand: Candidate, keys: dict[str, set[tuple[str, str]]]) -> boo
 
 def _name(cand: Candidate) -> str:
     return display_name(cand.kind, cand.title, cand.show_title, cand.season, cand.episode)
+
+
+def backlog_key(cand: Candidate) -> frozenset[str]:
+    """The key the backlog preview hands out and `send_backlog` excludes by.
+
+    The title's id tokens; an episode adds an `s{S}e{E}` token, since its tokens
+    are the show's.
+    """
+    if cand.kind == "episode":
+        return cand.tokens | {f"s{cand.season}e{cand.episode}"}
+    return cand.tokens
+
+
+def _is_excluded(cand: Candidate, exclude: set[frozenset[str]]) -> bool:
+    """Any shared id token; for an episode, the excluded key has its S/E too."""
+    key = backlog_key(cand)
+    marks = key - cand.tokens
+    return any(cand.tokens & ex and marks <= ex for ex in exclude)
+
+
+def _ids_tokens(ids: Any, namespace: Literal["movie", "show"]) -> frozenset[str]:
+    if not isinstance(ids, dict):
+        return frozenset()
+    return ExternalIds(tmdb=ids.get("tmdb"), imdb=ids.get("imdb"), tvdb=ids.get("tvdb")).tokens(
+        namespace
+    )
+
+
+def _on_trakt(
+    movies: list[dict[str, Any]], episodes: list[dict[str, Any]]
+) -> Callable[[Candidate], bool]:
+    """A test for "Trakt already has this": movies by any id, episodes by show id and S/E."""
+    movie_tokens: set[str] = set()
+    for row in movies:
+        movie = row.get("movie") if isinstance(row, dict) else None
+        if isinstance(movie, dict):
+            movie_tokens |= _ids_tokens(movie.get("ids"), "movie")
+    episode_keys: set[tuple[str, int, int]] = set()
+    for row in episodes:
+        if not isinstance(row, dict):
+            continue
+        show, ep = row.get("show"), row.get("episode")
+        if not isinstance(show, dict) or not isinstance(ep, dict):
+            continue
+        season, number = ep.get("season"), ep.get("number")
+        if not isinstance(season, int) or not isinstance(number, int):
+            continue
+        episode_keys |= {(t, season, number) for t in _ids_tokens(show.get("ids"), "show")}
+
+    def has(cand: Candidate) -> bool:
+        if cand.kind == "movie":
+            return bool(cand.tokens & movie_tokens)
+        return any((t, cand.season, cand.episode) in episode_keys for t in cand.tokens)
+
+    return has
 
 
 def _chunks(items: list[Candidate], size: int) -> Iterable[list[Candidate]]:
@@ -205,28 +267,14 @@ class TraktSyncer:
         )
         sent: list[Candidate] = []
         not_found: list[tuple[str, str]] = []
-        if plan.send:
-            try:
-                tokens = await self._keeper.fresh(account)
-                for chunk in _chunks(plan.send, CHUNK_SIZE):
-                    tokens, response = await self._post(account, tokens, chunk)
-                    keys = _not_found_keys(response)
-                    # Accepted by Trakt: commit this chunk now, so a later failure
-                    # or a cancellation never makes the next run send it again.
-                    with self._repo.transaction():
-                        self._store.record_sent(
-                            account.id, [ledger_entry(c, "sync", now) for c in chunk]
-                        )
-                    sent.extend(chunk)
-                    not_found.extend(
-                        (_name(c), NOT_FOUND) for c in chunk if _is_not_found(c, keys)
-                    )
-            except (TraktError, httpx.HTTPError) as exc:
-                error = (
-                    f"{exc.kind}:{exc.status}" if isinstance(exc, TraktError) else "network:None"
-                )
-                logger.warning("Trakt sync for account %s failed: %s", account.id, error)
-                return self._finish(account.id, sent, not_found, error)
+
+        def commit(chunk: list[Candidate]) -> None:
+            self._store.record_sent(account.id, [ledger_entry(c, "sync", now) for c in chunk])
+
+        try:
+            await self._send_chunks(account, plan.send, commit, sent, not_found)
+        except (TraktError, httpx.HTTPError) as exc:
+            return self._failed(account.id, sent, not_found, exc)
 
         with self._repo.transaction():
             if plan.hold:
@@ -236,6 +284,142 @@ class TraktSyncer:
             for sent_id, counts in plan.count_updates:
                 self._store.update_counts(sent_id, counts)
             return self._finish(account.id, sent, plan.skipped + not_found, None)
+
+    def _backlog_account(self, account_id: int) -> TraktAccount:
+        account = self._store.get_account(account_id)
+        if account is None:
+            raise LookupError(f"Trakt account {account_id} not found")
+        return account
+
+    def _backlog_plan(self, account: TraktAccount, now: datetime) -> Plan:
+        facts, plays, account_sources = self._source_data()
+        return plan_account(
+            account,
+            facts,
+            plays,
+            account_sources,
+            self._store.rules(account.id),
+            self._store.sent_for(account.id),
+            timedelta(hours=self._settings.mirror_window_hours),
+            now,
+            "backlog",
+        )
+
+    async def preview_backlog(self, account_id: int) -> list[Candidate]:
+        """The backlog to propose, oldest first. Never POSTs.
+
+        Titles Trakt already has are dropped and recorded in the ledger as
+        `origin="trakt"`, so they are never proposed again. A Trakt error is
+        raised (for the UI to show) and nothing is written.
+        """
+        async with self._lock:
+            account = self._backlog_account(account_id)
+            now = self._now()
+            plan = self._backlog_plan(account, now)
+            if not plan.send:
+                return []
+            tokens = await self._keeper.fresh(account)
+            movies = await self._client.history(tokens, "movies")
+            episodes = await self._client.history(tokens, "episodes")
+            on_trakt = _on_trakt(movies, episodes)
+            keep: list[Candidate] = []
+            with self._repo.transaction():
+                for cand in plan.send:
+                    if not on_trakt(cand):
+                        keep.append(cand)
+                    elif cand.ledger_id is not None:
+                        self._store.relabel_origin(cand.ledger_id, "trakt")
+                    else:
+                        self._store.record_sent(account.id, [ledger_entry(cand, "trakt", now)])
+            return sorted(keep, key=lambda c: c.watched_at)
+
+    async def send_backlog(
+        self, account_id: int, exclude: set[frozenset[str]]
+    ) -> AccountResult:
+        """Send the backlog minus the titles whose `backlog_key` is in `exclude`.
+
+        Accepted chunks are committed as in `run()`. The excluded titles are
+        recorded (flagged `_excluded`) and the backlog marked done only when the
+        whole send succeeded; otherwise it stays pending and the error is recorded.
+        """
+        async with self._lock:
+            account = self._backlog_account(account_id)
+            try:
+                return await self._send_backlog(account, exclude)
+            except Exception:
+                logger.exception("Trakt backlog send for account %s failed", account.id)
+                return self._finish(account.id, [], [], INTERNAL_ERROR)
+
+    async def _send_backlog(
+        self, account: TraktAccount, exclude: set[frozenset[str]]
+    ) -> AccountResult:
+        now = self._now()
+        plan = self._backlog_plan(account, now)
+        excluded = [c for c in plan.send if _is_excluded(c, exclude)]
+        to_send = [c for c in plan.send if not _is_excluded(c, exclude)]
+        sent: list[Candidate] = []
+        not_found: list[tuple[str, str]] = []
+
+        def commit(chunk: list[Candidate]) -> None:
+            for c in chunk:
+                if c.ledger_id is not None:
+                    self._store.relabel_origin(c.ledger_id, "backlog")
+                else:
+                    self._store.record_sent(account.id, [ledger_entry(c, "backlog", now)])
+
+        try:
+            await self._send_chunks(account, to_send, commit, sent, not_found)
+        except (TraktError, httpx.HTTPError) as exc:
+            return self._failed(account.id, sent, not_found, exc)
+
+        with self._repo.transaction():
+            for c in excluded:
+                counts = {**c.counts, EXCLUDED: 1}
+                if c.ledger_id is not None:
+                    self._store.update_counts(c.ledger_id, counts)
+                else:
+                    entry = replace(ledger_entry(c, "backlog", now), counts=counts)
+                    self._store.record_sent(account.id, [entry])
+            self._store.set_backlog_state(account.id, "done")
+            return self._finish(account.id, sent, plan.skipped + not_found, None)
+
+    async def _send_chunks(
+        self,
+        account: TraktAccount,
+        cands: list[Candidate],
+        commit: Callable[[list[Candidate]], None],
+        sent: list[Candidate],
+        not_found: list[tuple[str, str]],
+    ) -> None:
+        """POST `cands` in chunks; `commit` records each accepted chunk at once.
+
+        Fresh tokens are fetched only when there is something to send. Accepted
+        chunks go into `sent` (and Trakt's misses into `not_found`) as they
+        commit, so the caller still has them when a later chunk raises.
+        """
+        if not cands:
+            return
+        tokens = await self._keeper.fresh(account)
+        for chunk in _chunks(cands, CHUNK_SIZE):
+            tokens, response = await self._post(account, tokens, chunk)
+            keys = _not_found_keys(response)
+            # Accepted by Trakt: commit this chunk now, so a later failure
+            # or a cancellation never makes the next run send it again.
+            with self._repo.transaction():
+                commit(chunk)
+            sent.extend(chunk)
+            not_found.extend((_name(c), NOT_FOUND) for c in chunk if _is_not_found(c, keys))
+
+    def _failed(
+        self,
+        account_id: int,
+        sent: list[Candidate],
+        not_found: list[tuple[str, str]],
+        exc: TraktError | httpx.HTTPError,
+    ) -> AccountResult:
+        error = f"{exc.kind}:{exc.status}" if isinstance(exc, TraktError) else "network:None"
+        logger.warning("Trakt sync for account %s failed: %s", account_id, error)
+        return self._finish(account_id, sent, not_found, error)
 
     async def _post(
         self, account: TraktAccount, tokens: Tokens, chunk: list[Candidate]
