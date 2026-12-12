@@ -1,5 +1,5 @@
 {"data": [
  {"media_id": "e1", "media_type": "episode", "title": "Pilot", "year": 2018, "imdb_id": "tt9999991", "tmdb_id": 9001, "tvdb_id": 9002,
   "show_media_id": "sh1", "show_title": "Example Show", "show_imdb_id": "tt0000777", "show_tmdb_id": 777, "show_tvdb_id": 7770,
-  "season_number": 1, "episode_number": 3, "watched_state": "watched", "plays": 1, "last_watched_day": "2025-06-01", "episodes_watched": null, "episode_count": null}
+  "season_number": 1, "episode_number": 3, "watched_state": "watched", "plays": 1, "last_watched_day": "2025-06-01", "episodes_watched": null, "episode_count": null, "poster_url": "/api/v1/images/proxy?server=11111111-2222-3333-4444-555555555555&url=%2Flibrary%2Fmetadata%2F777%2Fthumb%2F1700000000&width=300&height=450"}
 ], "meta": {"nextCursor": null, "pageSize": 500}}

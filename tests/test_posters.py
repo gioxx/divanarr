@@ -226,3 +226,40 @@ def test_concurrent_writes_use_distinct_temp_paths(
     cache._write(path, b"A", "image/png")
     cache._write(path, b"B", "image/png")
     assert len(seen) == 4 and len(set(seen)) == 4
+
+
+def test_tracearr_ref_allows_only_known_query_parameters(settings: Settings) -> None:
+    base = "tracearr:/api/v1/images/proxy?"
+    good_url = "url=%2Flibrary%2Fmetadata%2F1%2Fthumb%2F2"
+    assert upstream_request(base + good_url, settings) is not None
+    assert upstream_request(base + "server=abc-123&" + good_url + "&width=300", settings)
+    for query in (
+        "",
+        "width=300",  # no image url
+        good_url + "&extra=1",
+        good_url + "&" + good_url,  # repeated parameter
+        "url=%2F%2E%2E%2Fadmin",  # encoded traversal
+        "url=http%3A%2F%2Fevil.example%2Fx",
+        "url=%2F%2Fevil.example%2Fx",
+        "url=library%2Fmetadata",  # not a server path
+        good_url + "&width=abc",
+        good_url + "&server=a%2Fb",
+        good_url + "&width",
+    ):
+        assert upstream_request(base + query, settings) is None, query
+
+
+def test_tracearr_poster_ref_maps_proxy_paths_only() -> None:
+    from divanarr.posters import tracearr_poster_ref
+
+    path = TRACEARR[len("tracearr:") :]
+    assert tracearr_poster_ref(path) == TRACEARR
+    for value in (
+        None,
+        "",
+        42,
+        "http://tracearr.example.local" + path,
+        "/api/v2/public/users",
+        "/api/v1/images/proxy?url=%2F%2E%2E%2Fx",
+    ):
+        assert tracearr_poster_ref(value) is None, value

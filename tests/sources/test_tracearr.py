@@ -93,13 +93,19 @@ async def test_watched_movies_and_episodes_mapping(settings: Settings):
     assert movie.watched_at == datetime(2025, 3, 4, tzinfo=UTC)
     assert movie.play_count == 2
     assert movie.title == "Example Movie" and movie.year == 2020
-    assert movie.poster is None and movie.runtime_minutes is None
+    assert movie.poster == (
+        "tracearr:/api/v1/images/proxy?server=11111111-2222-3333-4444-555555555555"
+        "&url=%2Flibrary%2Fmetadata%2F101%2Fthumb%2F1700000000&width=300&height=450"
+    )
+    assert movie.runtime_minutes is None
     assert undated.watched_at is None
+    assert undated.poster is None  # absolute URL to another host is never used
     assert episode.kind == "episode"
     assert episode.ids == ExternalIds(tmdb=777, imdb="tt0000777", tvdb=7770)
     assert (episode.season, episode.episode) == (1, 3)
     assert episode.show_title == "Example Show"
     assert episode.watched_at == datetime(2025, 6, 1, tzinfo=UTC)
+    assert episode.poster is not None and episode.poster.startswith("tracearr:/api/v1/images/proxy?")
 
 
 async def test_watched_rejects_foreign_account(settings: Settings):

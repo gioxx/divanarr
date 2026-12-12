@@ -9,6 +9,7 @@ import httpx
 
 from divanarr.config import Settings
 from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
+from divanarr.posters import tracearr_poster_ref
 from divanarr.sources.http import make_client
 
 USERS_PAGE_SIZE = 100
@@ -175,7 +176,7 @@ class TracearrSource:
             play_count=max(1, row.get("plays") or 0),
             runtime_minutes=None,
             rating=None,
-            poster=None,
+            poster=tracearr_poster_ref(row.get("poster_url")),
             show_title=row.get("show_title") if is_episode else None,
         )
 

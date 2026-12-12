@@ -197,3 +197,19 @@ def test_show_episodes_sorted_and_deduped_across_sources(repo):
     assert rows[0].watched_at == _t(2)
     assert rows[0].title == "Pilot"
     assert cat.show_episodes(p["alice"], "nope") == []
+
+
+TRACEARR_POSTER = "tracearr:/api/v1/images/proxy?url=%2Flibrary%2Fmetadata%2F1%2Fthumb%2F2"
+
+
+def test_tracearr_poster_used_only_without_a_direct_poster(repo):
+    people, p = _setup(repo)
+    ids = ExternalIds(tmdb=1)
+    repo.replace_facts("jf-alice", [_movie("jf-alice", "Heat", ids, poster="jellyfin:direct")])
+    repo.replace_facts("tr-carol", [_movie("tr-carol", "Heat", ids, poster=TRACEARR_POSTER)])
+    catalog = build_catalog(repo, people)
+    both = [p["alice"], p["carol"]]
+    assert catalog.movies_watched_by_all(both)[0].poster == "jellyfin:direct"
+    repo.replace_facts("jf-alice", [_movie("jf-alice", "Heat", ids, poster=None)])
+    catalog = build_catalog(repo, people)
+    assert catalog.movies_watched_by_all(both)[0].poster == TRACEARR_POSTER

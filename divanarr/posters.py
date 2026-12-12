@@ -10,7 +10,8 @@ import time
 import uuid
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import quote
+from typing import Any
+from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
 
@@ -29,11 +30,51 @@ _JELLYFIN_RE = re.compile(r"jellyfin:([0-9a-f]{32}):([A-Za-z0-9]+)")
 _PLEX_RE = re.compile(r"plex:(/library/metadata/[0-9]+/(?:thumb|art)/[0-9]+)")
 _TRACEARR_RE = re.compile(r"tracearr:(/api/v1/images/proxy\?[A-Za-z0-9._~%&=+,-]*)")
 _TRACEARR_FORBIDDEN = ("..", "\\", "#", "@")
+_TRACEARR_PROXY_PATH = "/api/v1/images/proxy"
+# Query parameters of Tracearr's image proxy and the shape each value must have.
+_TRACEARR_PARAMS = {
+    "url": re.compile(r"/[A-Za-z0-9._~/-]*"),  # image path on the media server
+    "server": re.compile(r"[A-Za-z0-9-]+"),
+    "width": re.compile(r"[0-9]{1,4}"),
+    "height": re.compile(r"[0-9]{1,4}"),
+}
 
 
 @lru_cache(maxsize=1)
 def _placeholder() -> bytes:
     return _PLACEHOLDER_PATH.read_bytes()
+
+
+def _valid_tracearr_path(path: str) -> bool:
+    """True for `/api/v1/images/proxy?...` with only known, well-formed parameters."""
+    if any(bad in path for bad in _TRACEARR_FORBIDDEN):
+        return False
+    parts = urlsplit(path)
+    if parts.scheme or parts.netloc or parts.path != _TRACEARR_PROXY_PATH or parts.fragment:
+        return False
+    try:
+        pairs = parse_qsl(parts.query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        return False
+    names = [name for name, _ in pairs]
+    if "url" not in names or len(set(names)) != len(names):
+        return False
+    for name, value in pairs:
+        shape = _TRACEARR_PARAMS.get(name)
+        if shape is None or not shape.fullmatch(value):
+            return False
+    url = dict(pairs)["url"]
+    return not url.startswith("//") and ".." not in url
+
+
+def tracearr_poster_ref(poster_url: Any) -> str | None:
+    """Stored ref for a Tracearr `poster_url`, or None unless it is a valid proxy path."""
+    if not isinstance(poster_url, str):
+        return None
+    ref = f"tracearr:{poster_url}"
+    if not _TRACEARR_RE.fullmatch(ref) or not _valid_tracearr_path(poster_url):
+        return None
+    return ref
 
 
 def upstream_request(ref: str, settings: Settings) -> tuple[str, dict[str, str]] | None:
@@ -59,7 +100,7 @@ def upstream_request(ref: str, settings: Settings) -> tuple[str, dict[str, str]]
         return url, {"X-Plex-Token": settings.plex_token or ""}
     if m := _TRACEARR_RE.fullmatch(ref):
         path = m.group(1)
-        if not settings.tracearr_url or any(bad in path for bad in _TRACEARR_FORBIDDEN):
+        if not settings.tracearr_url or not _valid_tracearr_path(path):
             return None
         return f"{settings.tracearr_url}{path}", {}
     return None

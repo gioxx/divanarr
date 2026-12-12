@@ -1,8 +1,8 @@
 {"data": [
  {"media_id": "m1", "media_type": "movie", "title": "Example Movie", "year": 2020, "imdb_id": "tt0000001", "tmdb_id": 101, "tvdb_id": null,
   "show_media_id": null, "show_title": null, "show_imdb_id": null, "show_tmdb_id": null, "show_tvdb_id": null,
-  "season_number": null, "episode_number": null, "watched_state": "watched", "plays": 2, "last_watched_day": "2025-03-04", "episodes_watched": null, "episode_count": null},
+  "season_number": null, "episode_number": null, "watched_state": "watched", "plays": 2, "last_watched_day": "2025-03-04", "episodes_watched": null, "episode_count": null, "poster_url": "/api/v1/images/proxy?server=11111111-2222-3333-4444-555555555555&url=%2Flibrary%2Fmetadata%2F101%2Fthumb%2F1700000000&width=300&height=450"},
  {"media_id": "m2", "media_type": "movie", "title": "Undated Movie", "year": 2019, "imdb_id": null, "tmdb_id": 102, "tvdb_id": 5,
   "show_media_id": null, "show_title": null, "show_imdb_id": null, "show_tmdb_id": null, "show_tvdb_id": null,
-  "season_number": null, "episode_number": null, "watched_state": "watched", "plays": 1, "last_watched_day": null, "episodes_watched": null, "episode_count": null}
+  "season_number": null, "episode_number": null, "watched_state": "watched", "plays": 1, "last_watched_day": null, "episodes_watched": null, "episode_count": null, "poster_url": "https://evil.example.local/x.jpg"}
 ], "meta": {"nextCursor": null, "pageSize": 500}}
