@@ -1,0 +1,8 @@
+private/
+data/
+.venv/
+node_modules/
+__pycache__/
+.pytest_cache/
+divanarr/web/static/css/app.css
+.env
