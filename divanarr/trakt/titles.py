@@ -96,8 +96,13 @@ def list_titles(
                 first_seen=min(dates) if dates else None,
             )
         )
-    rows.sort(key=lambda r: (fold(r.title), r.kind, r.title_id))
+    rows.sort(key=sort_key)
     return rows
+
+
+def sort_key(title: RuleTitle) -> tuple[str, str, str]:
+    """The order of `list_titles`; a page continues strictly after the last row's key."""
+    return (fold(title.title), title.kind, title.title_id)
 
 
 def tokens_of(titles: list[RuleTitle], kind: str, title_id: str) -> frozenset[str] | None:

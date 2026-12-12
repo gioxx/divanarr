@@ -147,6 +147,21 @@ def test_movie_without_rule_sent_episode_without_rule_skipped():
     assert allowed.skipped == []
 
 
+def test_show_rule_on_one_token_applies_to_every_episode_of_the_show():
+    # The episodes carry different subsets of the show's ids; S1E3 links them into one show.
+    facts = [
+        episode("jellyfin:alice", ep=1, show_ids=ExternalIds(tvdb=100), watched_at=D),
+        episode("jellyfin:alice", ep=2, show_ids=ExternalIds(tmdb=7), watched_at=D),
+        episode("jellyfin:alice", ep=3, show_ids=ExternalIds(tvdb=100, tmdb=7), watched_at=D),
+    ]
+    allowed = plan(facts, rules={("show", "show|tvdb:100"): True})
+    assert sorted(c.episode for c in allowed.send) == [1, 2, 3]
+    blocked = plan(facts, rules={("show", "show|tmdb:7"): False, ("show", "show|tvdb:100"): True})
+    assert blocked.send == []
+    assert sorted(n for n, why in blocked.skipped if why == "rule") == [
+        "Show S01E01", "Show S01E02", "Show S01E03"]
+
+
 def test_block_wins_on_conflicting_rules():
     both = ExternalIds(tmdb=1, imdb="tt1")
     rules = {("movie", "movie|tmdb:1"): True, ("movie", "movie|imdb:tt1"): False}

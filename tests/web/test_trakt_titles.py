@@ -86,6 +86,11 @@ def test_titles_unconfigured_is_404(client: TestClient) -> None:
     assert client.post("/trakt/rules", data={}).status_code == 404
 
 
+def _more(body: str) -> str:
+    import html
+    return html.unescape(re.search(r'hx-get="(/trakt/titles\?[^"]+)"', body).group(1))
+
+
 def test_titles_pages_with_load_more(tclient: TestClient) -> None:
     many = [
         _fact("movie", f"Film {n:03d}", ExternalIds(tmdb=1000 + n), NOW - timedelta(days=60))
@@ -94,15 +99,46 @@ def test_titles_pages_with_load_more(tclient: TestClient) -> None:
     _seed(tclient, many)
     page1 = tclient.get("/trakt/titles").text
     assert len(_titles(page1)) == 50
-    assert 'hx-get="/trakt/titles?page=2"' in page1
-    part = tclient.get("/trakt/titles?page=2", headers=HX)
+    more = _more(page1)
+    assert more.startswith("/trakt/titles?after=") and "page=" not in more
+    part = tclient.get(more, headers=HX)
     assert "<html" not in part.text and len(_titles(part.text)) == 50
     assert part.headers["vary"] == "HX-Request"
-    last = tclient.get("/trakt/titles?page=3", headers=HX).text
+    last = tclient.get(_more(part.text), headers=HX).text
     assert len(_titles(last)) == 26 and "Load more" not in last
-    # the filters survive in the next-page link
-    filtered = tclient.get("/trakt/titles?type=movie&q=film").text
-    assert "hx-get=\"/trakt/titles?type=movie&amp;q=film&amp;page=2\"" in filtered
+    # the filters survive in the next link
+    filtered = _more(tclient.get("/trakt/titles?type=movie&q=film").text)
+    assert filtered.startswith("/trakt/titles?type=movie&q=film&after=")
+    # past the end: no rows, but never the "no match" message while titles exist
+    end = tclient.get("/trakt/titles?after=zzzz%1Fmovie%1Fx").text
+    assert _titles(end) == [] and "No titles match" not in end
+    assert "No titles match" in tclient.get("/trakt/titles?q=nothing-like-this").text
+
+
+def test_load_more_skips_nothing_when_a_row_leaves_the_filtered_view(tclient: TestClient) -> None:
+    shows = [
+        _fact("episode", "Pilot", ExternalIds(tvdb=500 + n), NOW - timedelta(days=60),
+              show=f"Show {n:03d}", season=1, episode=1)
+        for n in range(55)
+    ]
+    _seed(tclient, shows)
+    carol = _account(tclient, "carol")
+    first = tclient.get("/trakt/titles?filter=unassigned&type=show&q=Show+0").text
+    names = _titles(first)
+    assert len(names) == 50 and names[0] == "Show 000"
+    more = _more(first)
+    # tap the first row's chip: it now sends, so it leaves the "unassigned" view
+    tclient.post("/trakt/rules", data={"account_id": carol, "kind": "show",
+                                       "title_id": "show|tvdb:500"}, headers=HX)
+    rest = _titles(tclient.get(more, headers=HX).text)
+    assert rest == [f"Show {n:03d}" for n in range(50, 55)]
+
+
+def test_titles_ignores_odd_digits_in_numeric_params(tclient: TestClient) -> None:
+    _seed(tclient)
+    _account(tclient, "carol")
+    assert tclient.get("/trakt/titles?account=%C2%B2").status_code == 200  # superscript two
+    assert tclient.get("/trakt/titles?account=%D9%A3").status_code == 200  # arabic three
 
 
 def test_rule_chip_cycles_and_swaps_row(tclient: TestClient) -> None:
@@ -112,6 +148,8 @@ def test_rule_chip_cycles_and_swaps_row(tclient: TestClient) -> None:
     _account(tclient, "dave")
     page = tclient.get("/trakt/titles?q=matrix").text
     assert 'data-state="default"' in page and "Default: send" in page
+    assert "Activate to change the rule" in page
+    assert re.search(r'class="rule-chip"[^>]* title=', page) is None
     form = {"account_id": str(carol), "kind": "movie", "title_id": "movie|tmdb:603"}
 
     def post() -> str:

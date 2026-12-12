@@ -210,7 +210,7 @@
   "trakt.rule.block": "Blocca",
   "trakt.rule.default_send": "Predefinito: invia",
   "trakt.rule.default_block": "Predefinito: blocca",
-  "trakt.rule.change": "Tocca per cambiare la regola",
+  "trakt.rule.change": "Attiva per cambiare la regola",
   "trakt.account.back": "Torna a Trakt",
   "trakt.account.runs": "Ultime esecuzioni",
   "trakt.account.runs_none": "Nessuna esecuzione finora.",
@@ -243,5 +243,6 @@
   "trakt.backlog.error.server": "Trakt ha un problema. Riprova fra qualche minuto.",
   "trakt.backlog.error.network": "Impossibile raggiungere Trakt. Controlla la connessione e riprova.",
   "trakt.backlog.error.bad_request": "Trakt non ha accettato la richiesta. Riprova più tardi.",
-  "trakt.backlog.error.history_too_large": "La cronologia su Trakt è troppo grande per il confronto automatico (oltre 50.000 voci), quindi non si può preparare l'anteprima."
+  "trakt.backlog.error.history_too_large": "La cronologia su Trakt è troppo grande per il confronto automatico (oltre 50.000 voci), quindi non si può preparare l'anteprima.",
+  "trakt.backlog.changed": "L'anteprima è cambiata nel frattempo. Prepara di nuovo l'anteprima prima di inviare."
 }

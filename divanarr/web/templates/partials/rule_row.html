@@ -14,7 +14,7 @@
         <input type="hidden" name="kind" value="{{ r.kind }}">
         <input type="hidden" name="title_id" value="{{ r.title_id }}">
         <input type="hidden" name="next" value="{{ next_url }}">
-        <button type="submit" id="chip-{{ r.dom_id }}-{{ c.account_id }}" class="rule-chip" data-state="{{ c.state }}" title="{{ t('trakt.rule.change') }}">
+        <button type="submit" id="chip-{{ r.dom_id }}-{{ c.account_id }}" class="rule-chip" data-state="{{ c.state }}">
           <span class="min-w-0 truncate">{{ c.username }}</span>
           <span class="rule-chip-state">{{ t('trakt.rule.send') if c.state == 'send' else t('trakt.rule.block') if c.state == 'block' else t('trakt.rule.default_send') if c.sends else t('trakt.rule.default_block') }}</span>
           <span class="sr-only">{{ t('trakt.rule.change') }}</span>

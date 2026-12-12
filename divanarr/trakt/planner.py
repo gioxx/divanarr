@@ -295,6 +295,9 @@ def plan_account(
         index.freeze()
 
     groups: dict[tuple[str, str], list[_Obs]] = defaultdict(list)
+    group_title: dict[tuple[str, str], str] = {}
+    # Every token any episode of a show carries: a show rule applies to the whole show.
+    show_tokens: dict[str, set[str]] = defaultdict(set)
     no_ids: dict[tuple, str] = {}
     for o in observations:
         ns = _namespace(o.kind)
@@ -308,11 +311,17 @@ def plan_account(
             continue
         if o.kind == "movie":
             groups[(o.kind, tid)].append(o)
-        elif o.season is not None and o.episode is not None:
-            groups[(o.kind, episode_key(tid, o.season, o.episode))].append(o)
+            group_title[(o.kind, tid)] = tid
+        else:
+            show_tokens[tid].update(o.ids.tokens(ns))
+            if o.season is not None and o.episode is not None:
+                gkey = (o.kind, episode_key(tid, o.season, o.episode))
+                groups[gkey].append(o)
+                group_title[gkey] = tid
 
     plan = Plan()
     for (kind, _key), group in sorted(groups.items()):
+        title_id = group_title[(kind, _key)]
         ns = _namespace(kind)
         head = min(group, key=lambda o: (o.is_play, o.account))
         title = head.title
@@ -341,7 +350,8 @@ def plan_account(
                 ledger_id=ledger_id,
             )
 
-        if not _send_allowed(head.kind, tokens, rules):
+        rule_tokens = frozenset(show_tokens[title_id]) if kind == "episode" else tokens
+        if not _send_allowed(head.kind, rule_tokens, rules):
             plan.skipped.append((name, "rule"))
             if entry is not None and mode == "auto":
                 # Absorbed silently, so it is never sent later as a rewatch.

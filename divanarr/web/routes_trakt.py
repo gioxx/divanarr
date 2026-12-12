@@ -25,6 +25,7 @@ from divanarr.trakt.titles import (
     list_titles,
     receives,
     rule_state,
+    sort_key,
     tokens_of,
 )
 from divanarr.web.deps import is_htmx, render
@@ -42,6 +43,7 @@ TYPES = ("all", "movie", "show")
 MODES = ("all", "unassigned", "new")
 LETTERS = [*"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "#"]
 TITLES_URL = "/trakt/titles"
+KEY_SEP = "\x1f"
 RUN_LIMIT = 10
 BACKLOG_MAX_AGE = timedelta(hours=1)
 # default -> send -> block -> default; None deletes the rule.
@@ -58,6 +60,11 @@ class _Recent:
     when: datetime | None
     poster: str | None
     sources: set[str]
+
+
+def _int(value: str) -> int | None:
+    """An ASCII-decimal string as an int; anything else (other scripts, signs) is None."""
+    return int(value) if value.isascii() and value.isdecimal() else None
 
 
 def _require_trakt(request: Request) -> None:
@@ -312,25 +319,29 @@ def titles_page(
     account: str = "",
     letter: str = "",
     q: str = "",
-    page: int = 1,
+    after: str = "",
 ) -> Response:
     _require_trakt(request)
     store = request.app.state.trakt_store
     accounts = store.list_accounts()
     kind = kind if kind in TYPES else "all"
     mode = mode if mode in MODES else "all"
-    account_id = int(account) if account.isdigit() else None
+    account_id = _int(account)
     if account_id not in {a.id for a in accounts}:
         account_id = None
     letter = letter if letter in LETTERS else ""
     q = q.strip()
-    page = max(page, 1)
+    after_key = tuple(after.split(KEY_SEP, 2)) if after else None
+    if after_key is not None and len(after_key) != 3:
+        after_key = None
     rules = _all_rules(request, accounts)
     found = filter_titles(
         _titles(request), kind=kind, mode=mode, account_id=account_id, letter=letter, q=q,
         rules=rules, enabled={a.id for a in accounts if a.enabled}, now=datetime.now(UTC),
     )
-    shown = found[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
+    # Keyset paging: continue strictly after the last row seen, whatever changed since.
+    rest = [t for t in found if after_key is None or sort_key(t) > after_key]
+    shown = rest[:PAGE_SIZE]
     params = {
         "type": kind if kind != "all" else "",
         "filter": mode if mode != "all" else "",
@@ -341,8 +352,8 @@ def titles_page(
     params = {k: v for k, v in params.items() if v != ""}
     query = urlencode(params)
     more = None
-    if page * PAGE_SIZE < len(found):
-        more = f"{TITLES_URL}?" + urlencode({**params, "page": page + 1})
+    if len(rest) > PAGE_SIZE:
+        more = f"{TITLES_URL}?" + urlencode({**params, "after": KEY_SEP.join(sort_key(shown[-1]))})
     ctx = {
         "rows": [_row_view(t, accounts, rules) for t in shown],
         "more_url": more,
@@ -414,6 +425,7 @@ def _backlog_view(
     if stored is not None and not stale:
         preview = {
             "at": _parse_utc(stored["at"]),
+            "stamp": stored["at"],
             "items": [
                 {"index": n, "title": i["title"], "kind": i["kind"],
                  "when": _parse_utc(i["watched_at"])}
@@ -468,6 +480,15 @@ def _backlog_reply(
     return _account_page(request, account, message)
 
 
+def _not_pending(request: Request, account: TraktAccount) -> Response | None:
+    """The backlog actions only exist while the backlog is pending."""
+    if account.backlog_state == "pending":
+        return None
+    if is_htmx(request):
+        return Response(status_code=409)
+    return RedirectResponse(f"/trakt/{account.id}", status_code=303)
+
+
 def _backlog_done(request: Request, account_id: int) -> Response:
     if is_htmx(request):
         return Response(status_code=200, headers={"HX-Refresh": "true"})
@@ -493,6 +514,8 @@ def account_page(request: Request, account_id: int) -> Response:
 async def backlog_preview(request: Request, account_id: int) -> Response:
     _require_trakt(request)
     account = _account_or_404(request, account_id)
+    if (refused := _not_pending(request, account)) is not None:
+        return refused
     try:
         candidates = await request.app.state.trakt_syncer.preview_backlog(account_id)
     except TraktError as exc:
@@ -520,18 +543,26 @@ async def _finish_backlog(
 
 @router.post("/{account_id}/backlog/send", response_model=None)
 async def backlog_send(
-    request: Request, account_id: int, keep: Annotated[list[str] | None, Form()] = None
+    request: Request,
+    account_id: int,
+    keep: Annotated[list[str] | None, Form()] = None,
+    at: Annotated[str, Form()] = "",
 ) -> Response:
     """Send the checked titles of the stored preview; the unchecked ones are excluded."""
     _require_trakt(request)
     account = _account_or_404(request, account_id)
+    if (refused := _not_pending(request, account)) is not None:
+        return refused
     stored, stale = _stored_preview(request, account_id)
     if stored is None:
         return _backlog_reply(request, account, ("trakt.backlog.missing", {}))
     if stale:
         return _backlog_reply(request, account, ("trakt.backlog.stale", {}))
+    if at != stored["at"]:  # the form was built from another preview: its indices mean other titles
+        return _backlog_reply(request, account, ("trakt.backlog.changed", {}))
     items = stored["items"]
-    kept = {int(k) for k in keep or [] if k.isdigit() and int(k) < len(items)}
+    indices = (_int(k) for k in keep or [])
+    kept = {i for i in indices if i is not None and i < len(items)}
     if not kept:
         return _backlog_reply(request, account, ("trakt.backlog.none_selected", {}))
     previewed = {frozenset(i["key"]) for i in items}
@@ -540,12 +571,18 @@ async def backlog_send(
 
 
 @router.post("/{account_id}/backlog/dismiss", response_model=None)
-async def backlog_dismiss(request: Request, account_id: int) -> Response:
+async def backlog_dismiss(
+    request: Request, account_id: int, at: Annotated[str, Form()] = ""
+) -> Response:
     """Mark the backlog as seen and send none of it."""
     _require_trakt(request)
     account = _account_or_404(request, account_id)
-    stored, _stale = _stored_preview(request, account_id)
-    if stored is None:
+    if (refused := _not_pending(request, account)) is not None:
+        return refused
+    stored, stale = _stored_preview(request, account_id)
+    if stored is not None and not stale and at != stored["at"]:
+        return _backlog_reply(request, account, ("trakt.backlog.changed", {}))
+    if stored is None or stale:
         try:
             items = [_item(c) for c in await request.app.state.trakt_syncer.preview_backlog(account_id)]
         except TraktError as exc:

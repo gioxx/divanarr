@@ -103,14 +103,23 @@ def test_receives_agrees_with_the_planner() -> None:
         fact("jf-alice", "movie", "Blocked", ExternalIds(tmdb=2), NOW - timedelta(days=1)),
         fact("jf-alice", "episode", "E", ExternalIds(tvdb=3), NOW - timedelta(days=1),
              show="S", season=1, episode=1),
+        # A second show whose episodes carry different token subsets; one rule covers it.
+        fact("jf-alice", "episode", "X1", ExternalIds(tvdb=8), NOW - timedelta(days=1),
+             show="Split", season=1, episode=1),
+        fact("jf-alice", "episode", "X2", ExternalIds(tmdb=9), NOW - timedelta(days=1),
+             show="Split", season=1, episode=2),
+        fact("jf-alice", "episode", "X3", ExternalIds(tvdb=8, tmdb=9), NOW - timedelta(days=1),
+             show="Split", season=1, episode=3),
     ]
-    rules = {("movie", "movie|tmdb:2"): False}
+    rules = {("movie", "movie|tmdb:2"): False, ("show", "show|tvdb:8"): True}
     plan = plan_account(account, facts, [], SOURCES, rules, [], timedelta(hours=24), NOW, "auto")
     sent = {c.title for c in plan.send}
-    for row in list_titles(facts, [], SOURCES):
-        assert receives(row.kind, row.tokens, rules) is (
-            row.title in sent or (row.kind == "show" and "E" in sent)
-        )
+    rows = {r.title: r for r in list_titles(facts, [], SOURCES)}
+    assert receives("show", rows["Split"].tokens, rules) is True
+    assert {"X1", "X2", "X3"} <= sent  # the planner sends every episode of it
+    assert receives("show", rows["S"].tokens, rules) is False and "E" not in sent
+    assert receives("movie", rows["Blocked"].tokens, rules) is False and "Blocked" not in sent
+    assert receives("movie", rows["M"].tokens, rules) is True and "M" in sent
 
 
 def test_letter_of() -> None:
