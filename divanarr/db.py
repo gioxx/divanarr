@@ -1,0 +1,273 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
+
+_MIGRATION_1 = """
+CREATE TABLE accounts (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    username TEXT NOT NULL,
+    server_type TEXT NOT NULL,
+    direct INTEGER NOT NULL,
+    last_seen TEXT
+);
+CREATE TABLE people (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL
+);
+CREATE TABLE person_accounts (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE
+);
+CREATE TABLE kv (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE watch_facts (
+    account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE,
+    kind TEXT,
+    title TEXT,
+    year INTEGER,
+    ids TEXT,
+    season INTEGER,
+    episode INTEGER,
+    watched_at TEXT,
+    play_count INTEGER,
+    runtime_minutes INTEGER,
+    rating REAL,
+    poster TEXT,
+    show_title TEXT
+);
+CREATE INDEX idx_watch_facts_account ON watch_facts(account_id);
+CREATE TABLE seasons (
+    show_ids TEXT,
+    show_title TEXT,
+    season INTEGER,
+    episode_count INTEGER,
+    source TEXT,
+    poster TEXT
+);
+CREATE TABLE refresh_runs (
+    id INTEGER PRIMARY KEY,
+    source TEXT,
+    started_at TEXT,
+    finished_at TEXT,
+    ok INTEGER,
+    error TEXT,
+    facts INTEGER
+);
+"""
+
+_MIGRATIONS: list[str] = [_MIGRATION_1]
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    current = conn.execute("PRAGMA user_version").fetchone()[0]
+    for version, script in enumerate(_MIGRATIONS, start=1):
+        if version <= current:
+            continue
+        conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {version};\nCOMMIT;")
+
+
+def _utc_iso(value: datetime) -> str:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("datetime must be timezone-aware")
+    return value.astimezone(UTC).isoformat()
+
+
+def _parse_utc(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    return datetime.fromisoformat(value).astimezone(UTC)
+
+
+class Repo:
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def upsert_accounts(self, accounts: list[SourceAccount], seen_at: datetime) -> None:
+        seen = _utc_iso(seen_at)
+        rows = [(a.id, a.source, a.username, a.server_type, int(a.direct), seen) for a in accounts]
+        with self._conn:
+            self._conn.executemany(
+                """
+                INSERT INTO accounts (id, source, username, server_type, direct, last_seen)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    username = excluded.username,
+                    server_type = excluded.server_type,
+                    direct = excluded.direct,
+                    last_seen = excluded.last_seen
+                """,
+                rows,
+            )
+
+    def list_accounts(self) -> list[SourceAccount]:
+        rows = self._conn.execute(
+            "SELECT id, source, username, server_type, direct FROM accounts ORDER BY id"
+        ).fetchall()
+        return [
+            SourceAccount(
+                id=r["id"],
+                source=r["source"],
+                username=r["username"],
+                server_type=r["server_type"],
+                direct=bool(r["direct"]),
+            )
+            for r in rows
+        ]
+
+    def replace_facts(self, account_id: str, facts: list[WatchFact]) -> None:
+        if any(f.account_id != account_id for f in facts):
+            raise ValueError("every fact must belong to the account being replaced")
+        rows = [
+            (
+                f.account_id,
+                f.kind,
+                f.title,
+                f.year,
+                f.ids.to_json(),
+                f.season,
+                f.episode,
+                _utc_iso(f.watched_at) if f.watched_at is not None else None,
+                f.play_count,
+                f.runtime_minutes,
+                f.rating,
+                f.poster,
+                f.show_title,
+            )
+            for f in facts
+        ]
+        with self._conn:
+            self._conn.execute("DELETE FROM watch_facts WHERE account_id = ?", (account_id,))
+            self._conn.executemany(
+                """
+                INSERT INTO watch_facts (
+                    account_id, kind, title, year, ids, season, episode, watched_at,
+                    play_count, runtime_minutes, rating, poster, show_title
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+
+    def all_facts(self) -> list[WatchFact]:
+        rows = self._conn.execute("SELECT * FROM watch_facts ORDER BY rowid").fetchall()
+        return [
+            WatchFact(
+                account_id=r["account_id"],
+                kind=r["kind"],
+                title=r["title"],
+                year=r["year"],
+                ids=ExternalIds.from_json(r["ids"]),
+                season=r["season"],
+                episode=r["episode"],
+                watched_at=_parse_utc(r["watched_at"]),
+                play_count=r["play_count"],
+                runtime_minutes=r["runtime_minutes"],
+                rating=r["rating"],
+                poster=r["poster"],
+                show_title=r["show_title"],
+            )
+            for r in rows
+        ]
+
+    def replace_seasons(self, source: str, seasons: list[SeasonInfo]) -> None:
+        rows = [
+            (s.show_ids.to_json(), s.show_title, s.season, s.episode_count, s.source, s.poster)
+            for s in seasons
+        ]
+        with self._conn:
+            self._conn.execute("DELETE FROM seasons WHERE source = ?", (source,))
+            self._conn.executemany(
+                """
+                INSERT INTO seasons (show_ids, show_title, season, episode_count, source, poster)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+
+    def all_seasons(self) -> list[SeasonInfo]:
+        rows = self._conn.execute("SELECT * FROM seasons ORDER BY rowid").fetchall()
+        return [
+            SeasonInfo(
+                show_ids=ExternalIds.from_json(r["show_ids"]),
+                show_title=r["show_title"],
+                season=r["season"],
+                episode_count=r["episode_count"],
+                source=r["source"],
+                poster=r["poster"],
+            )
+            for r in rows
+        ]
+
+    def kv_get(self, key: str, default: Any) -> Any:
+        row = self._conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+        if row is None:
+            return default
+        return json.loads(row["value"])
+
+    def kv_set(self, key: str, value: Any) -> None:
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO kv (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, json.dumps(value)),
+            )
+
+    def record_run(
+        self,
+        source: str,
+        started_at: datetime,
+        finished_at: datetime,
+        ok: bool,
+        error: str | None,
+        facts: int,
+    ) -> None:
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO refresh_runs (source, started_at, finished_at, ok, error, facts)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (source, _utc_iso(started_at), _utc_iso(finished_at), int(ok), error, facts),
+            )
+
+    def last_runs(self) -> dict[str, dict]:
+        rows = self._conn.execute(
+            """
+            SELECT source, started_at, finished_at, ok, error, facts
+            FROM refresh_runs AS r
+            WHERE id = (SELECT MAX(id) FROM refresh_runs WHERE source = r.source)
+            """
+        ).fetchall()
+        return {
+            r["source"]: {
+                "started_at": _parse_utc(r["started_at"]),
+                "finished_at": _parse_utc(r["finished_at"]),
+                "ok": bool(r["ok"]),
+                "error": r["error"],
+                "facts": r["facts"],
+            }
+            for r in rows
+        }
+
+    def last_success_at(self) -> datetime | None:
+        rows = self._conn.execute(
+            "SELECT finished_at FROM refresh_runs WHERE ok = 1"
+        ).fetchall()
+        finished = [_parse_utc(r["finished_at"]) for r in rows]
+        return max(finished, default=None)
