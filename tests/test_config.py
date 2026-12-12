@@ -37,3 +37,26 @@ def test_url_without_key_is_not_configured():
     s = load_settings({"JELLYFIN_URL": "http://j.example.local", "JELLYFIN_APIKEY": "k",
                        "PLEX_URL": "http://p.example.local"})
     assert s.has_plex is False
+
+
+def test_settings_trakt_defaults():
+    s = load_settings({"JELLYFIN_URL": "http://j.example.local", "JELLYFIN_APIKEY": "k"})
+    assert s.mirror_window_hours == 24
+    assert s.trakt_api_url == "https://api.trakt.tv"
+    assert s.trakt_events is True
+    assert s.has_trakt is False
+
+
+def test_settings_has_trakt_needs_id_and_secret():
+    base = {"JELLYFIN_URL": "http://j.example.local", "JELLYFIN_APIKEY": "k"}
+    assert not load_settings({**base, "TRAKT_CLIENT_ID": "id"}).has_trakt
+    assert load_settings({**base, "TRAKT_CLIENT_ID": "id", "TRAKT_CLIENT_SECRET": "s"}).has_trakt
+    assert load_settings({**base, "TRAKT_EVENTS": "false"}).trakt_events is False
+
+
+def test_settings_rejects_negative_mirror_window():
+    with pytest.raises(ValueError, match="MIRROR_WINDOW_HOURS"):
+        load_settings({
+            "JELLYFIN_URL": "http://j.example.local", "JELLYFIN_APIKEY": "k",
+            "MIRROR_WINDOW_HOURS": "-1",
+        })

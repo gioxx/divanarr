@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from divanarr import db as db_module
 from divanarr.db import Repo, connect, migrate
 from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
 
@@ -54,7 +55,7 @@ def _fact(account_id: str, title: str, watched_at: datetime | None = NOW) -> Wat
 def test_migrate_is_idempotent(conn):
     migrate(conn)
     migrate(conn)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
 def test_connect_sets_pragmas(tmp_path: Path):
@@ -210,3 +211,30 @@ def test_delete_person_cascades_assignments_only(repo, conn):
     assert repo.list_people() == []
     assert repo.person_accounts() == {}
     assert [a.id for a in repo.list_accounts()] == ["acc-a"]
+
+
+TRAKT_TABLES = {
+    "trakt_accounts", "trakt_rules", "trakt_sent", "trakt_sent_tokens", "trakt_runs",
+    "tracearr_plays",
+}
+
+
+def test_migration_2_creates_trakt_tables(conn):
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert TRAKT_TABLES <= names
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+
+
+def test_migration_2_on_v1_db_keeps_data(tmp_path: Path):
+    c = connect(tmp_path / "v1.db")
+    c.executescript(f"BEGIN;\n{db_module._MIGRATION_1}\nPRAGMA user_version = 1;\nCOMMIT;")
+    c.execute("INSERT INTO accounts VALUES ('a1', 'jellyfin', 'alice', 'jellyfin', 1, NULL)")
+    c.execute("INSERT INTO people (name) VALUES ('alice')")
+    c.commit()
+    migrate(c)
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert c.execute("SELECT username FROM accounts").fetchone()[0] == "alice"
+    assert c.execute("SELECT name FROM people").fetchone()[0] == "alice"
+    names = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert TRAKT_TABLES <= names
+    c.close()

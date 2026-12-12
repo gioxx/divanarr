@@ -206,6 +206,52 @@ def _reference_columns() -> dict[str, set[str]]:
         ref.close()
 
 
+def _upgrade_database(path: Path) -> None:
+    """Bring an older staged backup up to the current schema, on a copy swapped in place.
+
+    The staged file is only read read-only until it has passed the cheap structural
+    checks; the app's own `migrate()` then runs on a copy in the same directory.
+    """
+    try:
+        probe = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)
+    except sqlite3.Error:
+        raise RestoreError("settings.error.sqlite") from None
+    try:
+        probe.execute("PRAGMA trusted_schema = OFF")
+        version = probe.execute("PRAGMA user_version").fetchone()[0]
+        if not 1 <= version <= SCHEMA_VERSION:
+            raise RestoreError("settings.error.version")
+        if version == SCHEMA_VERSION:
+            return
+        if probe.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger', 'view')").fetchone():
+            raise RestoreError("settings.error.version")
+        tables = {r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not REQUIRED_TABLES <= tables:
+            raise RestoreError("settings.error.version")
+    except sqlite3.Error:
+        raise RestoreError("settings.error.sqlite") from None
+    finally:
+        probe.close()
+    fd, name = tempfile.mkstemp(prefix=".restore-migrate-", suffix=".tmp", dir=path.parent)
+    os.close(fd)
+    copy = Path(name)
+    try:
+        shutil.copyfile(path, copy)
+        conn = sqlite3.connect(copy)
+        try:
+            db_module.migrate(conn)
+            conn.execute("PRAGMA journal_mode = DELETE")
+        finally:
+            conn.close()
+        _remove_sidecars(copy)
+        os.replace(copy, path)
+    except sqlite3.Error:
+        raise RestoreError("settings.error.sqlite") from None
+    finally:
+        copy.unlink(missing_ok=True)
+        _remove_sidecars(copy)
+
+
 def _validate_database(path: Path) -> None:
     try:
         conn = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)
@@ -243,6 +289,7 @@ def _validate_database(path: Path) -> None:
 
 def _prepare_restore(upload: Path, target: Path) -> None:
     _extract_database(upload, target)
+    _upgrade_database(target)
     _validate_database(target)
 
 

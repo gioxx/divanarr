@@ -37,6 +37,11 @@ All configuration is through environment variables.
 | `HTTP_TIMEOUT` | `10` | Timeout in seconds for calls to sources. |
 | `POSTER_MAX_HEIGHT` | `500` | Maximum cached poster height in pixels. |
 | `POSTER_CACHE_TTL_HOURS` | `72` | How long cached posters are kept. |
+| `TRAKT_CLIENT_ID` | | Trakt API application client id. Trakt is disabled when this or the secret is empty. |
+| `TRAKT_CLIENT_SECRET` | | Trakt API application client secret. |
+| `TRAKT_API_URL` | `https://api.trakt.tv` | Trakt API base URL. |
+| `MIRROR_WINDOW_HOURS` | `24` | Window in hours for matching plays across servers; must be 0 or more. |
+| `TRAKT_EVENTS` | `true` | Listen to Tracearr events to refresh early after a stream stops. |
 | `PORT` | `8090` | HTTP port. |
 
 At least one source (URL plus key or token) must be configured, otherwise the app refuses to start.

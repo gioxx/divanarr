@@ -186,6 +186,25 @@ def test_restore_roundtrip(seeded: TestClient) -> None:
     assert not list(seeded.app.state.settings.data_dir.glob("*.tmp"))
 
 
+def test_restore_accepts_v1_backup(seeded: TestClient, tmp_path: Path) -> None:
+    from divanarr import db as db_module
+
+    v1 = tmp_path / "v1.db"
+    conn = sqlite3.connect(v1)
+    conn.executescript(f"BEGIN;\n{db_module._MIGRATION_1}\nPRAGMA user_version = 1;\nCOMMIT;")
+    conn.execute("INSERT INTO people (name) VALUES ('dave')")
+    conn.commit()
+    conn.close()
+    response = _restore(seeded, _zip_with({"divanarr.db": v1.read_bytes()}))
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/settings")
+    state = seeded.app.state
+    assert "dave" in {p.name for p in state.people.list()}
+    assert state.conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert state.conn.execute("SELECT COUNT(*) FROM trakt_accounts").fetchone()[0] == 0
+    assert not list(state.settings.data_dir.glob("*.tmp"))
+
+
 def test_restore_rejects_non_zip(seeded: TestClient) -> None:
     response = _restore(seeded, b"definitely not a zip")
     assert response.status_code == 400

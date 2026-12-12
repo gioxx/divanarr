@@ -68,7 +68,68 @@ CREATE TABLE refresh_runs (
 );
 """
 
-_MIGRATIONS: list[str] = [_MIGRATION_1]
+_MIGRATION_2 = """
+CREATE TABLE trakt_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL,
+    access_token TEXT NOT NULL,
+    refresh_token TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    baseline_at TEXT NOT NULL,
+    backlog_state TEXT NOT NULL DEFAULT 'none'
+);
+CREATE TABLE trakt_rules (
+    account_id INTEGER REFERENCES trakt_accounts(id) ON DELETE CASCADE,
+    kind TEXT CHECK(kind IN ('movie', 'show')),
+    token TEXT NOT NULL,
+    send INTEGER NOT NULL,
+    PRIMARY KEY (account_id, kind, token)
+);
+CREATE TABLE trakt_sent (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER REFERENCES trakt_accounts(id) ON DELETE CASCADE,
+    kind TEXT,
+    season INTEGER,
+    episode INTEGER,
+    watched_at TEXT NOT NULL,
+    counts TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    sent_at TEXT NOT NULL
+);
+CREATE TABLE trakt_sent_tokens (
+    sent_id INTEGER REFERENCES trakt_sent(id) ON DELETE CASCADE,
+    token TEXT NOT NULL
+);
+CREATE INDEX idx_trakt_sent_tokens_token ON trakt_sent_tokens(token);
+CREATE TABLE trakt_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER,
+    started_at TEXT,
+    ok INTEGER,
+    sent_movies INTEGER,
+    sent_episodes INTEGER,
+    skipped TEXT,
+    error TEXT
+);
+CREATE TABLE tracearr_plays (
+    play_id TEXT PRIMARY KEY,
+    tracearr_user_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT,
+    show_title TEXT,
+    year INTEGER,
+    ids TEXT NOT NULL,
+    show_media_id TEXT,
+    season INTEGER,
+    episode INTEGER,
+    started_at TEXT NOT NULL,
+    stopped_at TEXT,
+    watched INTEGER NOT NULL
+);
+"""
+
+_MIGRATIONS: list[str] = [_MIGRATION_1, _MIGRATION_2]
 SCHEMA_VERSION = len(_MIGRATIONS)
 
 

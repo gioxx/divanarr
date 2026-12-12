@@ -19,6 +19,11 @@ class Settings:
     poster_max_height: int
     poster_cache_ttl_hours: int
     port: int
+    trakt_client_id: str | None = None
+    trakt_client_secret: str | None = None
+    trakt_api_url: str = "https://api.trakt.tv"
+    mirror_window_hours: int = 24
+    trakt_events: bool = True
 
     @property
     def has_tracearr(self) -> bool:
@@ -27,6 +32,10 @@ class Settings:
     @property
     def has_jellyfin(self) -> bool:
         return bool(self.jellyfin_url and self.jellyfin_apikey)
+
+    @property
+    def has_trakt(self) -> bool:
+        return bool(self.trakt_client_id and self.trakt_client_secret)
 
     @property
     def has_plex(self) -> bool:
@@ -54,6 +63,12 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         poster_max_height=int(env.get("POSTER_MAX_HEIGHT", "500")),
         poster_cache_ttl_hours=int(env.get("POSTER_CACHE_TTL_HOURS", "72")),
         port=int(env.get("PORT", "8090")),
+        trakt_client_id=env.get("TRAKT_CLIENT_ID") or None,
+        trakt_client_secret=env.get("TRAKT_CLIENT_SECRET") or None,
+        trakt_api_url=_url(env.get("TRAKT_API_URL")) or "https://api.trakt.tv",
+        mirror_window_hours=int(env.get("MIRROR_WINDOW_HOURS", "24")),
+        trakt_events=env.get("TRAKT_EVENTS", "true").strip().lower()
+        not in ("0", "false", "no", "off"),
     )
     if not (settings.has_tracearr or settings.has_jellyfin or settings.has_plex):
         raise ValueError("No media source configured: set Tracearr, Jellyfin or Plex URL and key")
@@ -61,4 +76,6 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         raise ValueError("WATCH_THRESHOLD must be in (0, 1]")
     if settings.refresh_minutes < 1:
         raise ValueError("REFRESH_MINUTES must be >= 1")
+    if settings.mirror_window_hours < 0:
+        raise ValueError("MIRROR_WINDOW_HOURS must be >= 0")
     return settings
