@@ -22,7 +22,7 @@ from divanarr.sources.tracearr_events import TracearrEvents
 from divanarr.trakt.client import TraktClient
 from divanarr.trakt.store import TokenKeeper, TraktStore
 from divanarr.trakt.sync import TraktSyncer
-from divanarr.web import routes_all, routes_history, routes_misc, routes_settings
+from divanarr.web import routes_all, routes_history, routes_misc, routes_settings, routes_trakt
 from divanarr.web.deps import rebuild_catalog
 from divanarr.web.origin import SameOriginMiddleware
 
@@ -140,4 +140,5 @@ def create_app(
     app.include_router(routes_all.router)
     app.include_router(routes_history.router)
     app.include_router(routes_settings.router)
+    app.include_router(routes_trakt.router)
     return app

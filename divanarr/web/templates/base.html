@@ -1,5 +1,5 @@
 {%- from "_icons.html" import icon -%}
-{%- set nav_items = [("all", "/all", "nav.all"), ("history", "/history", "nav.history"), ("settings", "/settings", "nav.settings")] -%}
+{%- set nav_items = [("all", "/all", "nav.all"), ("history", "/history", "nav.history"), ("trakt", "/trakt", "nav.trakt"), ("settings", "/settings", "nav.settings")] -%}
 {#- Keep in sync with --bg in static/css/tokens.css. -#}
 {%- set theme_colors = {"light": "#f7f1ea", "dark": "#16120f"} -%}
 {%- macro prefs_buttons(menu=false) -%}
@@ -103,7 +103,7 @@
 
   <nav aria-label="{{ t('nav.label') }}"
        class="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface md:hidden">
-    <ul class="grid grid-cols-3">
+    <ul class="grid grid-cols-4">
       {%- for key, href, label in nav_items %}
       <li>
         <a href="{{ href }}" class="bottom-item"{% if nav_active == key %} aria-current="page"{% endif %}>

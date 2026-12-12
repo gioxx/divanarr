@@ -292,3 +292,26 @@
     background-color: var(--border);
   }
 }
+
+@layer components {
+  /* Trakt page */
+  .switch {
+    @apply relative inline-flex h-11 w-14 shrink-0 cursor-pointer items-center justify-center rounded-full;
+  }
+  .switch-track {
+    @apply relative block h-7 w-12 rounded-full border border-border bg-surface-2 transition-colors;
+  }
+  .switch-thumb {
+    @apply absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-muted transition-transform;
+  }
+  .switch[aria-checked="true"] .switch-track {
+    @apply border-accent bg-accent;
+  }
+  .switch[aria-checked="true"] .switch-thumb {
+    @apply bg-accent-text;
+    transform: translateX(1.25rem);
+  }
+  .user-code {
+    @apply select-all break-all text-center font-mono text-3xl font-bold tracking-widest sm:text-4xl;
+  }
+}

@@ -45,3 +45,18 @@
     if (message && !window.confirm(message)) event.preventDefault();
   });
 })();
+
+// Copy buttons (Trakt device code): copy data-copy, then show data-copied for a moment.
+(function () {
+  "use strict";
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-copy]");
+    if (!button || !navigator.clipboard) return;
+    navigator.clipboard.writeText(button.getAttribute("data-copy")).then(function () {
+      var label = button.querySelector("span");
+      var original = label.textContent;
+      label.textContent = button.getAttribute("data-copied");
+      setTimeout(function () { label.textContent = original; }, 2000);
+    });
+  });
+})();

@@ -1,0 +1,40 @@
+{#- Device-flow states. state: "code" (the card), "poll" (just the poll form), or an end state
+    ("expired", "denied", "failed") with a retry. Context: device_code, user_code, url, interval. -#}
+{%- from "_icons.html" import icon -%}
+{%- macro poll_form(device_code, interval) -%}
+<form id="device-poll" hx-post="/trakt/connect/poll" hx-trigger="every {{ interval }}s" hx-target="#device-poll" hx-swap="outerHTML"
+      class="mt-4 flex items-center justify-center gap-2 text-sm text-muted" role="status">
+  <input type="hidden" name="device_code" value="{{ device_code }}">
+  <input type="hidden" name="interval" value="{{ interval }}">
+  {{ icon("spinner", "h-4 w-4 motion-safe:animate-spin text-accent") }}<span>{{ t('trakt.connect.waiting') }}</span>
+</form>
+{%- endmacro -%}
+{%- if state == "poll" -%}
+{{ poll_form(device_code, interval) }}
+{%- else -%}
+<div id="device-flow" class="mt-4" aria-live="polite">
+  {%- if state == "code" %}
+  <section class="card" aria-labelledby="device-title">
+    <h2 id="device-title" class="card-title">{{ t('trakt.connect.title') }}</h2>
+    <p class="mt-2 text-sm text-muted">{{ t('trakt.connect.step') }}</p>
+    <p class="mt-3 text-sm"><a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="break-all font-semibold text-accent underline">{{ url }}</a></p>
+    <p class="sr-only">{{ t('trakt.connect.code') }}</p>
+    <p class="user-code mt-4 rounded-2xl bg-surface-2 px-3 py-4" id="user-code">{{ user_code }}</p>
+    <div class="mt-3 flex">
+      <button type="button" class="btn-secondary" data-copy="{{ user_code }}" data-copied="{{ t('trakt.connect.copied') }}">
+        {{ icon("copy", "mr-2 h-4 w-4") }}<span>{{ t('trakt.connect.copy') }}</span>
+      </button>
+    </div>
+    {{ poll_form(device_code, interval) }}
+  </section>
+  {%- else %}
+  <div role="alert" class="flex flex-col gap-3 rounded-2xl border border-danger bg-surface p-4">
+    <p class="flex items-start gap-2 text-sm"><span class="text-danger">{{ icon("alert", "mt-0.5 h-5 w-5 shrink-0") }}</span>
+      <span>{{ t('trakt.connect.' ~ state) }}</span></p>
+    <div class="flex">
+      <button type="button" class="btn-secondary" hx-post="/trakt/connect" hx-target="#device-flow" hx-swap="outerHTML">{{ t('trakt.connect.retry') }}</button>
+    </div>
+  </div>
+  {%- endif %}
+</div>
+{%- endif -%}

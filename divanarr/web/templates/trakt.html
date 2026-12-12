@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "partials/poster_card.html" import poster_src with context %}
+{% from "partials/source_badges.html" import badges with context %}
+{% block title %}{{ t('trakt.title') }} · {{ t('app.title') }}{% endblock %}
+{% block content %}
+<div class="flex items-center justify-between gap-3">
+  <h1 class="min-w-0 text-2xl font-semibold tracking-tight sm:text-3xl">{{ t('trakt.title') }}</h1>
+  {%- if configured %}
+  <button type="button" class="people-chip" data-dialog-open="people-sheet"
+          aria-haspopup="dialog" aria-label="{{ t('trakt.people.button', n=monitored_count) }}"
+          title="{{ t('trakt.people.button', n=monitored_count) }}">
+    {{ icon("user", "h-[18px] w-[18px]") }}<span aria-hidden="true">{{ monitored_count }}</span>
+  </button>
+  {%- endif %}
+</div>
+
+{%- if not configured %}
+<div class="empty-state mt-6">
+  <span class="empty-icon">{{ icon("trakt", "h-7 w-7") }}</span>
+  <p class="text-base font-semibold text-text">{{ t('trakt.empty.title') }}</p>
+  <p>{{ t('trakt.empty.body') }}</p>
+</div>
+{%- else %}
+<section class="mt-4" aria-labelledby="accounts-title">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <h2 id="accounts-title" class="text-lg font-semibold tracking-tight">{{ t('trakt.accounts.title') }}</h2>
+    <div class="flex gap-2">
+      {%- if accounts %}
+      <form method="post" action="/trakt/sync" class="flex">
+        <button type="submit" class="btn-secondary">{{ icon("refresh", "mr-2 h-4 w-4") }}{{ t('trakt.sync.all') }}</button>
+      </form>
+      {%- endif %}
+      <form method="post" action="/trakt/connect" hx-post="/trakt/connect" hx-target="#device-flow" hx-swap="outerHTML" class="flex">
+        <button type="submit" class="btn-primary">{{ icon("plus", "mr-2 h-4 w-4") }}{{ t('trakt.connect.button') }}</button>
+      </form>
+    </div>
+  </div>
+  <div id="device-flow" aria-live="polite"></div>
+  {%- if accounts %}
+  <ul class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+    {%- for a in accounts %}
+    {% include "partials/trakt_account_card.html" %}
+    {%- endfor %}
+  </ul>
+  {%- else %}
+  <p class="mt-4 text-sm text-muted">{{ t('trakt.accounts.none') }}</p>
+  {%- endif %}
+</section>
+
+<section class="mt-8" aria-labelledby="recent-title">
+  <h2 id="recent-title" class="text-lg font-semibold tracking-tight">{{ t('trakt.recent.title') }}</h2>
+  {%- if recent %}
+  <ul class="history-list mt-3">
+    {%- for r in recent %}
+    <li>
+      <div class="history-row">
+        <span class="history-thumb"><img src="{{ poster_src(r.poster) }}" alt="" width="56" height="84" loading="lazy" decoding="async" class="h-full w-full object-cover"></span>
+        <span class="min-w-0 flex-1">
+          <span class="line-clamp-2 text-[15px] font-semibold leading-snug">{{ r.title }}{% if r.season is not none and r.episode is not none %} · S{{ '%02d' % r.season }}E{{ '%02d' % r.episode }}{% endif %}</span>
+          <span class="mt-0.5 block text-xs text-muted">{{ r.person }}</span>
+          <span class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+            <time>{{ ago(r.when) if r.when else '—' }}</time>{{ badges(r.sources) }}
+          </span>
+        </span>
+      </div>
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- else %}
+  <div class="empty-state mt-3">
+    <span class="empty-icon">{{ icon("history", "h-7 w-7") }}</span>
+    <p>{{ t('trakt.recent.empty') }}</p>
+  </div>
+  {%- endif %}
+</section>
+
+{% set sheet_title = t('trakt.people.title') %}
+{% set sheet_hint = t('trakt.people.hint') %}
+{% include "partials/people_sheet.html" %}
+{%- endif %}
+{% endblock %}

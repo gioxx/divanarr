@@ -1,0 +1,42 @@
+{#- One Trakt account. Context: a (the account view from routes_trakt). Never any token. -#}
+{%- from "_icons.html" import icon -%}
+<li class="card">
+  <div class="flex items-center gap-2">
+    <a href="/trakt/{{ a.id }}" class="min-h-11 min-w-0 flex-1 content-center truncate text-lg font-semibold tracking-tight"
+       aria-label="{{ t('trakt.account.link', user=a.username) }}">{{ a.username }}</a>
+    <form method="post" action="/trakt/{{ a.id }}/enabled" class="contents">
+      <input type="hidden" name="enabled" value="{{ '0' if a.enabled else '1' }}">
+      <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if a.enabled else 'false' }}"
+              aria-label="{{ t('trakt.enabled.switch', user=a.username) }}">
+        <span class="switch-track"><span class="switch-thumb"></span></span>
+      </button>
+    </form>
+  </div>
+  <p class="mt-1 text-sm text-muted">
+    {%- if a.last %}
+    {{ t('trakt.run.last', when=ago(a.last_at)) }}
+    {%- else %}{{ t('trakt.run.never') }}{% endif %}
+  </p>
+  {%- if a.last %}
+  {%- if a.last.ok %}
+  <p class="mt-1 text-sm">
+    {{ t('trakt.run.movies_one' if a.last.sent_movies == 1 else 'trakt.run.movies_other', n=a.last.sent_movies) }}
+    · {{ t('trakt.run.episodes_one' if a.last.sent_episodes == 1 else 'trakt.run.episodes_other', n=a.last.sent_episodes) }}
+    {%- if a.skipped %} · {{ t('trakt.run.skipped', n=a.skipped) }}{% endif %}
+  </p>
+  {%- else %}
+  <p class="mt-1 flex items-start gap-1.5 break-words text-sm font-semibold text-danger">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}<span>{{ t('trakt.run.error', error=a.last.error) }}</span></p>
+  {%- endif %}
+  {%- endif %}
+  {%- if a.backlog_pending %}
+  <p class="mt-1 text-sm text-muted">{{ t('trakt.backlog.pending') }}</p>
+  {%- endif %}
+  <div class="mt-3 flex gap-2">
+    <form method="post" action="/trakt/{{ a.id }}/sync" class="flex flex-1">
+      <button type="submit" class="btn-secondary" aria-label="{{ t('trakt.sync.now_for', user=a.username) }}">{{ icon("refresh", "mr-2 h-4 w-4") }}{{ t('trakt.sync.now') }}</button>
+    </form>
+    <form method="post" action="/trakt/{{ a.id }}/delete" class="flex flex-1" data-confirm="{{ t('trakt.delete.confirm', user=a.username) }}">
+      <button type="submit" class="btn-secondary text-danger" aria-label="{{ t('trakt.delete.label', user=a.username) }}">{{ icon("trash", "mr-2 h-4 w-4") }}{{ t('trakt.delete.button') }}</button>
+    </form>
+  </div>
+</li>
