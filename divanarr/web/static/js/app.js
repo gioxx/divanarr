@@ -36,3 +36,12 @@
     if (event.target.tagName === "DIALOG") event.target.close();
   });
 })();
+
+// Forms with data-confirm ask before they submit (restore backup).
+(function () {
+  "use strict";
+  document.addEventListener("submit", function (event) {
+    var message = event.target.getAttribute && event.target.getAttribute("data-confirm");
+    if (message && !window.confirm(message)) event.preventDefault();
+  });
+})();

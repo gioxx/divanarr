@@ -6,17 +6,23 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Request
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from divanarr import __version__, i18n
+from divanarr.catalog import build_catalog
 
 Lang = Literal["it", "en"]
 Theme = Literal["light", "dark", "system"]
 THEMES: tuple[Theme, ...] = ("system", "light", "dark")
 
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+
+
+def rebuild_catalog(app: FastAPI) -> None:
+    """Rebuild the in-memory catalog from the app's current repo and people."""
+    app.state.catalog = build_catalog(app.state.repo, app.state.people)
 
 
 def lang(request: Request) -> Lang:

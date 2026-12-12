@@ -1,0 +1,227 @@
+import io
+import sqlite3
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from divanarr.catalog import build_catalog
+from divanarr.models import ExternalIds, SourceAccount, WatchFact
+
+NOW = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
+
+
+def _account(account_id: str, source: str, username: str) -> SourceAccount:
+    return SourceAccount(
+        id=account_id, source=source, username=username,
+        server_type="plex" if source == "plex" else "jellyfin", direct=source != "tracearr",
+    )
+
+
+def _movie(account: str, title: str, ids: ExternalIds) -> WatchFact:
+    return WatchFact(
+        account_id=account, kind="movie", title=title, year=1999, ids=ids,
+        season=None, episode=None, watched_at=NOW, play_count=1, runtime_minutes=100,
+        rating=None, poster=None, show_title=None,
+    )
+
+
+@pytest.fixture
+def seeded(client: TestClient) -> TestClient:
+    client.cookies.set("lang", "en")
+    state = client.app.state
+    state.repo.upsert_accounts(
+        [
+            _account("jf-alice", "jellyfin", "alice"),
+            _account("plex-bob", "plex", "bob"),
+            _account("tr-carol", "tracearr", "carol"),
+        ],
+        seen_at=NOW,
+    )
+    state.repo.replace_facts("jf-alice", [_movie("jf-alice", "The Matrix", ExternalIds(tmdb=1))])
+    state.repo.replace_facts("plex-bob", [_movie("plex-bob", "Bob Only Film", ExternalIds(tmdb=9))])
+    state.repo.replace_facts(
+        "tr-carol", [_movie("tr-carol", "Mystery Film", ExternalIds())]
+    )
+    state.people.sync_new_accounts()
+    state.catalog = build_catalog(state.repo, state.people)
+    return client
+
+
+def _person_id(client: TestClient, name: str) -> int:
+    return next(p.id for p in client.app.state.people.list() if p.name == name)
+
+
+def test_settings_page_sections_and_prefs(seeded: TestClient) -> None:
+    body = seeded.get("/settings").text
+    for name in ("alice", "bob", "carol"):
+        assert name in body
+    assert 'action="/prefs"' in body
+    assert "Friends (Tracearr only)" in body
+    assert 'action="/settings/backup"' not in body
+    assert "/settings/backup" in body
+
+
+def test_move_account_rebuilds_catalog(seeded: TestClient) -> None:
+    state = seeded.app.state
+    alice, bob = _person_id(seeded, "alice"), _person_id(seeded, "bob")
+    titles = lambda: {i.title for i in state.catalog.history(alice)}  # noqa: E731
+    assert "Bob Only Film" not in titles()
+    response = seeded.post(
+        "/settings/accounts/plex-bob/move", data={"person_id": str(alice)}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert "Bob Only Film" in titles()
+    assert bob not in {p.id for p in state.people.list()}
+
+
+def test_move_account_to_new_person(seeded: TestClient) -> None:
+    response = seeded.post(
+        "/settings/accounts/plex-bob/move", data={"person_id": "new"}, follow_redirects=False
+    )
+    assert response.status_code == 303
+
+
+def test_move_account_validation(seeded: TestClient) -> None:
+    assert seeded.post("/settings/accounts/nope/move", data={"person_id": "new"}).status_code == 404
+    assert seeded.post("/settings/accounts/plex-bob/move", data={"person_id": "999"}).status_code == 404
+    assert seeded.post("/settings/accounts/plex-bob/move", data={"person_id": "x"}).status_code == 400
+    assert seeded.post("/settings/accounts/plex-bob/move", data={}).status_code == 400
+
+
+def test_rename_person(seeded: TestClient) -> None:
+    alice = _person_id(seeded, "alice")
+    response = seeded.post(
+        f"/settings/people/{alice}/rename", data={"name": "  Alicia "}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert "Alicia" in {p.name for p in seeded.app.state.people.list()}
+
+
+def test_rename_validation(seeded: TestClient) -> None:
+    alice = _person_id(seeded, "alice")
+    assert seeded.post(f"/settings/people/{alice}/rename", data={"name": ""}).status_code == 400
+    assert seeded.post(f"/settings/people/{alice}/rename", data={"name": "   "}).status_code == 400
+    assert seeded.post(f"/settings/people/{alice}/rename", data={"name": "x" * 61}).status_code == 400
+    assert seeded.post("/settings/people/999/rename", data={"name": "Zed"}).status_code == 404
+
+
+def test_sources_section_shows_error_text(seeded: TestClient) -> None:
+    repo = seeded.app.state.repo
+    repo.record_run("plex", NOW, NOW, False, "boom: connection refused <b>", 0)
+    repo.record_run("jellyfin", NOW, NOW, True, None, 42)
+    body = seeded.get("/settings").text
+    assert "boom: connection refused &lt;b&gt;" in body
+    assert "42" in body
+
+
+def test_diagnostics_lists_titles_without_ids(seeded: TestClient) -> None:
+    body = seeded.get("/settings").text
+    assert "Mystery Film" in body
+    assert "carol" in body
+    assert "<details" in body
+
+
+def test_clear_posters(seeded: TestClient, settings) -> None:
+    posters = settings.data_dir / "posters"
+    posters.mkdir(exist_ok=True)
+    (posters / "abc").write_bytes(b"x" * 2048)
+    (posters / "abc.type").write_text("image/png")
+    assert "1 file" in seeded.get("/settings").text
+    response = seeded.post("/settings/posters/clear", follow_redirects=False)
+    assert response.status_code == 303
+    assert seeded.app.state.posters.status()["files"] == 0
+    htmx = seeded.post("/settings/posters/clear", headers={"HX-Request": "true"})
+    assert htmx.status_code == 204
+    assert htmx.headers["HX-Refresh"] == "true"
+
+
+def _backup(client: TestClient) -> bytes:
+    response = client.get("/settings/backup")
+    assert response.status_code == 200
+    return response.content
+
+
+def test_backup_is_valid_sqlite_zip(seeded: TestClient, tmp_path: Path) -> None:
+    response = seeded.get("/settings/backup")
+    assert response.headers["content-type"] == "application/zip"
+    disposition = response.headers["content-disposition"]
+    assert disposition.startswith('attachment; filename="divanarr-backup-')
+    assert disposition.endswith('.zip"')
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.namelist() == ["divanarr.db"]
+        target = tmp_path / "extracted.db"
+        target.write_bytes(archive.read("divanarr.db"))
+    conn = sqlite3.connect(target)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] >= 1
+    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 3
+    conn.close()
+
+
+def _restore(client: TestClient, payload: bytes, name: str = "backup.zip"):
+    return client.post(
+        "/settings/restore", files={"file": (name, payload, "application/zip")},
+        follow_redirects=False,
+    )
+
+
+def test_restore_roundtrip(seeded: TestClient) -> None:
+    state = seeded.app.state
+    backup = _backup(seeded)
+    alice = _person_id(seeded, "alice")
+    seeded.post(f"/settings/people/{alice}/rename", data={"name": "Changed"})
+    assert "Changed" in {p.name for p in state.people.list()}
+    response = _restore(seeded, backup)
+    assert response.status_code == 303
+    names = {p.name for p in state.people.list()}
+    assert "alice" in names and "Changed" not in names
+    assert "The Matrix" in {i.title for i in state.catalog.history(_person_id(seeded, "alice"))}
+    # The app keeps working on the reconnected database.
+    assert seeded.post(f"/settings/people/{_person_id(seeded, 'alice')}/rename",
+                       data={"name": "Again"}).status_code in (200, 303)
+    assert state.refresher._repo is state.repo
+    assert not list(seeded.app.state.settings.data_dir.glob("*.tmp"))
+
+
+def test_restore_rejects_non_zip(seeded: TestClient) -> None:
+    response = _restore(seeded, b"definitely not a zip")
+    assert response.status_code == 400
+    assert "zip" in response.text.lower()
+    assert "alice" in {p.name for p in seeded.app.state.people.list()}
+
+
+def _zip_with(members: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def test_restore_rejects_bad_archives(seeded: TestClient, tmp_path: Path) -> None:
+    assert _restore(seeded, _zip_with({"other.txt": b"x"})).status_code == 400
+    assert _restore(seeded, _zip_with({"divanarr.db": b"not sqlite at all"})).status_code == 400
+    empty = tmp_path / "empty.db"
+    sqlite3.connect(empty).close()
+    assert _restore(seeded, _zip_with({"divanarr.db": empty.read_bytes()})).status_code == 400
+    assert _restore(seeded, _zip_with({"../divanarr.db": b"x"})).status_code == 400
+    assert "alice" in {p.name for p in seeded.app.state.people.list()}
+
+
+def test_restore_rejects_oversized_upload(seeded: TestClient, monkeypatch) -> None:
+    from divanarr.web import routes_settings
+
+    monkeypatch.setattr(routes_settings, "MAX_UPLOAD_BYTES", 1024)
+    response = _restore(seeded, b"0" * 4096)
+    assert response.status_code == 400
+    assert "alice" in {p.name for p in seeded.app.state.people.list()}
+
+
+def test_restore_error_is_shown_on_page(seeded: TestClient) -> None:
+    response = _restore(seeded, b"nope")
+    assert response.status_code == 400
+    assert 'role="alert"' in response.text
+    assert "Settings" in response.text

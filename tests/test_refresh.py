@@ -188,3 +188,26 @@ async def test_on_done_error_is_swallowed_and_loop_continues(repo):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert jf.calls == 2
+
+
+async def test_paused_blocks_runs_and_waits_for_running_refresh(repo):
+    refresher = Refresher(repo, PeopleService(repo), [FakeSource("plex", ["alice"])], lambda: None)
+    async with refresher.paused():
+        assert refresher.running
+        task = asyncio.create_task(refresher.run())
+        await asyncio.sleep(0.01)
+        assert not task.done()
+    await task
+    assert not refresher.running
+
+
+async def test_rebind_swaps_repo_and_people(repo, tmp_path: Path):
+    refresher = Refresher(repo, PeopleService(repo), [FakeSource("plex", ["alice"])], lambda: None)
+    other_conn = connect(tmp_path / "other.db")
+    migrate(other_conn)
+    other = Repo(other_conn)
+    refresher.rebind(other, PeopleService(other))
+    await refresher.run()
+    assert "plex" in other.last_runs()
+    assert repo.last_runs() == {}
+    other_conn.close()

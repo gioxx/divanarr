@@ -65,6 +65,7 @@ CREATE TABLE refresh_runs (
 """
 
 _MIGRATIONS: list[str] = [_MIGRATION_1]
+SCHEMA_VERSION = len(_MIGRATIONS)
 
 
 def connect(path: Path) -> sqlite3.Connection:

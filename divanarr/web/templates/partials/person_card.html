@@ -1,0 +1,34 @@
+{#- One person: inline rename plus their accounts, each with a "move to" control.
+    Context: person, people (everyone). -#}
+{%- from "partials/source_badges.html" import badges with context -%}
+<li class="card">
+  <form method="post" action="/settings/people/{{ person.id }}/rename" class="flex gap-2">
+    <label for="name-{{ person.id }}" class="sr-only">{{ t('settings.people.name', name=person.name) }}</label>
+    <input type="text" id="name-{{ person.id }}" name="name" value="{{ person.name }}" required maxlength="60"
+           autocomplete="off" autocapitalize="words" enterkeyhint="done" class="text-input min-w-0 flex-1 font-semibold">
+    <button type="submit" class="btn-secondary flex-none">{{ t('settings.people.save') }}</button>
+  </form>
+  <ul class="mt-3 divide-y divide-border border-t border-border" aria-label="{{ t('settings.people.accounts') }}">
+    {%- for account in person.accounts %}
+    <li class="py-3">
+      <div class="flex min-w-0 items-center gap-2">
+        {{ badges([account.source]) }}
+        <span class="min-w-0 break-all text-sm font-medium">{{ account.username }}</span>
+      </div>
+      <form method="post" action="/settings/accounts/{{ account.id }}/move" class="mt-2 flex gap-2">
+        <label for="move-{{ account.id }}" class="sr-only">{{ t('settings.people.move', user=account.username) }}</label>
+        <div class="select-box min-w-0 flex-1">
+          <select id="move-{{ account.id }}" name="person_id" class="select-input">
+            {%- for other in people if other.id != person.id %}
+            <option value="{{ other.id }}">{{ other.name }}</option>
+            {%- endfor %}
+            <option value="new">{{ t('settings.people.new') }}</option>
+          </select>
+          <span class="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 -rotate-90 text-muted">{{ icon("back", "h-4 w-4") }}</span>
+        </div>
+        <button type="submit" class="btn-secondary flex-none">{{ t('settings.people.move_button') }}</button>
+      </form>
+    </li>
+    {%- endfor %}
+  </ul>
+</li>

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -47,6 +48,17 @@ class Refresher:
     @property
     def running(self) -> bool:
         return self._lock.locked()
+
+    @contextlib.asynccontextmanager
+    async def paused(self) -> AsyncIterator[None]:
+        """Wait for any running refresh, then block new ones until the block exits."""
+        async with self._lock:
+            yield
+
+    def rebind(self, repo: Repo, people: PeopleService) -> None:
+        """Point at a new repo (after the database file was replaced)."""
+        self._repo = repo
+        self._people = people
 
     async def run(self) -> RefreshReport:
         if self._lock.locked():

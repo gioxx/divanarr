@@ -12,14 +12,14 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from divanarr import __version__
-from divanarr.catalog import build_catalog
 from divanarr.config import Settings
 from divanarr.db import Repo, connect, migrate
 from divanarr.people import PeopleService
 from divanarr.posters import PosterCache
 from divanarr.refresh import Refresher
 from divanarr.sources import Source, build_sources
-from divanarr.web import routes_all, routes_history, routes_misc
+from divanarr.web import routes_all, routes_history, routes_misc, routes_settings
+from divanarr.web.deps import rebuild_catalog
 
 logger = logging.getLogger("divanarr.web")
 STATIC_DIR = Path(__file__).parent / "static"
@@ -40,15 +40,15 @@ def create_app(
         repo = Repo(conn)
         people = PeopleService(repo)
 
-        def rebuild_catalog() -> None:
-            app.state.catalog = build_catalog(repo, people)
-
         state = app.state
         state.settings = settings
+        state.conn = conn
         state.repo = repo
         state.people = people
-        state.catalog = build_catalog(repo, people)
-        state.refresher = Refresher(repo, people, active_sources, on_done=rebuild_catalog)
+        rebuild_catalog(app)
+        state.refresher = Refresher(
+            repo, people, active_sources, on_done=lambda: rebuild_catalog(app)
+        )
         state.posters = PosterCache(settings)
         state.tasks = set()
         if start_background:
@@ -67,11 +67,12 @@ def create_app(
                 except Exception:
                     logger.exception("closing source %s failed", source.name)
             await state.posters.aclose()
-            conn.close()
+            state.conn.close()
 
     app = FastAPI(title="Divanarr", version=__version__, lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(routes_misc.router)
     app.include_router(routes_all.router)
     app.include_router(routes_history.router)
+    app.include_router(routes_settings.router)
     return app

@@ -1,0 +1,264 @@
+"""Settings page: people, sources, diagnostics, maintenance, backup and restore."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import logging
+import os
+import sqlite3
+import tempfile
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, File, Form, Request, Response, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from divanarr import i18n
+from divanarr.db import SCHEMA_VERSION, Repo, connect, migrate
+from divanarr.people import MAX_NAME_LENGTH, PeopleService
+from divanarr.web.deps import is_htmx, lang, rebuild_catalog, render, templates
+
+logger = logging.getLogger("divanarr.web")
+router = APIRouter()
+
+DB_NAME = "divanarr.db"
+MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+CHUNK = 1024 * 1024
+RUN_ORDER = ("jellyfin", "plex", "tracearr", "tracearr-seasons")
+REQUIRED_TABLES = frozenset(
+    {"accounts", "people", "person_accounts", "kv", "watch_facts", "seasons", "refresh_runs"}
+)
+NOTICES = frozenset({"renamed", "moved", "cleared", "restored"})
+
+
+class RestoreError(Exception):
+    """An upload that cannot be restored; `key` is an i18n key under settings.error."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key
+
+
+def human_size(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+templates.env.filters["human_size"] = human_size
+
+
+def _page(
+    request: Request, *, status_code: int = 200, error: str | None = None
+) -> HTMLResponse:
+    state = request.app.state
+    people = state.people.list()
+    usernames = {a.id: a.username for a in state.repo.list_accounts()}
+    runs = state.repo.last_runs()
+    ordered = [n for n in RUN_ORDER if n in runs] + sorted(n for n in runs if n not in RUN_ORDER)
+    notice = request.query_params.get("notice")
+    return render(
+        request,
+        "settings.html",
+        status_code=status_code,
+        people=people,
+        household=[p for p in people if p.household],
+        friends=[p for p in people if not p.household],
+        runs=[(name, runs[name]) for name in ordered],
+        untitled=[
+            (title, usernames.get(account_id, account_id))
+            for title, account_id in state.catalog.titles_without_ids()
+        ],
+        poster_status=state.posters.status(),
+        error=error,
+        notice=notice if notice in NOTICES else None,
+    )
+
+
+def _bad_request(request: Request, key: str) -> HTMLResponse:
+    return _page(request, status_code=400, error=i18n.t(lang(request), key))
+
+
+def _done(request: Request, notice: str) -> Response:
+    if is_htmx(request):
+        return Response(status_code=204, headers={"HX-Refresh": "true"})
+    return RedirectResponse(f"/settings?notice={notice}", status_code=303)
+
+
+@router.get("/settings", response_model=None)
+def settings_page(request: Request) -> Response:
+    return _page(request)
+
+
+@router.post("/settings/people/{person_id}/rename", response_model=None)
+def rename_person(
+    request: Request, person_id: int, name: Annotated[str, Form()] = ""
+) -> Response:
+    state = request.app.state
+    if person_id not in {pid for pid, _ in state.repo.list_people()}:
+        return Response("unknown person", status_code=404)
+    cleaned = name.strip()
+    if not cleaned or len(cleaned) > MAX_NAME_LENGTH:
+        return _bad_request(request, "settings.error.name")
+    state.people.rename(person_id, cleaned)
+    rebuild_catalog(request.app)
+    return _done(request, "renamed")
+
+
+@router.post("/settings/accounts/{account_id}/move", response_model=None)
+def move_account(
+    request: Request, account_id: str, person_id: Annotated[str, Form()] = ""
+) -> Response:
+    state = request.app.state
+    if account_id not in {a.id for a in state.repo.list_accounts()}:
+        return Response("unknown account", status_code=404)
+    target: int | None
+    if person_id == "new":
+        target = None
+    else:
+        try:
+            target = int(person_id)
+        except ValueError:
+            return _bad_request(request, "settings.error.person")
+        if target not in {pid for pid, _ in state.repo.list_people()}:
+            return Response("unknown person", status_code=404)
+    state.people.move_account(account_id, target)
+    rebuild_catalog(request.app)
+    return _done(request, "moved")
+
+
+@router.post("/settings/posters/clear")
+def clear_posters(request: Request) -> Response:
+    request.app.state.posters.clear()
+    return _done(request, "cleared")
+
+
+def _backup_bytes(conn: sqlite3.Connection) -> bytes:
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / DB_NAME
+        dest = sqlite3.connect(target)
+        try:
+            conn.backup(dest)
+            dest.execute("PRAGMA journal_mode = DELETE")
+        finally:
+            dest.close()
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.write(target, DB_NAME)
+    return buffer.getvalue()
+
+
+@router.get("/settings/backup")
+def backup(request: Request) -> Response:
+    payload = _backup_bytes(request.app.state.conn)
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
+    return Response(
+        payload,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="divanarr-backup-{stamp}.zip"'},
+    )
+
+
+def _extract_database(upload: Path, target: Path) -> None:
+    """Copy the single `divanarr.db` member to `target`; never extracts by archive path."""
+    try:
+        with zipfile.ZipFile(upload) as archive:
+            try:
+                member = archive.getinfo(DB_NAME)
+            except KeyError:
+                raise RestoreError("settings.error.member") from None
+            written = 0
+            with archive.open(member) as source, target.open("wb") as out:
+                while chunk := source.read(CHUNK):
+                    written += len(chunk)
+                    if written > MAX_UPLOAD_BYTES:
+                        raise RestoreError("settings.error.too_large")
+                    out.write(chunk)
+    except RestoreError:
+        raise
+    except Exception:
+        raise RestoreError("settings.error.zip") from None
+
+
+def _validate_database(path: Path) -> None:
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+    except sqlite3.Error:
+        raise RestoreError("settings.error.sqlite") from None
+    try:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if not 1 <= version <= SCHEMA_VERSION:
+            raise RestoreError("settings.error.version")
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not REQUIRED_TABLES <= tables:
+            raise RestoreError("settings.error.version")
+        if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise RestoreError("settings.error.sqlite")
+    except sqlite3.Error:
+        raise RestoreError("settings.error.sqlite") from None
+    finally:
+        conn.close()
+
+
+def _prepare_restore(upload: Path, target: Path) -> None:
+    _extract_database(upload, target)
+    _validate_database(target)
+
+
+async def _receive(file: UploadFile, target: Path) -> None:
+    total = 0
+    with target.open("wb") as out:
+        while chunk := await file.read(CHUNK):
+            total += len(chunk)
+            if total > MAX_UPLOAD_BYTES:
+                raise RestoreError("settings.error.too_large")
+            out.write(chunk)
+
+
+def _swap_database(app, db_path: Path, new_db: Path) -> None:
+    """Replace the live database file and reconnect. The refresher lock must be held."""
+    state = app.state
+    state.conn.close()
+    try:
+        os.replace(new_db, db_path)
+        for suffix in ("-wal", "-shm"):
+            Path(f"{db_path}{suffix}").unlink(missing_ok=True)
+    finally:
+        conn = connect(db_path)
+        migrate(conn)
+        repo = Repo(conn)
+        people = PeopleService(repo)
+        state.conn, state.repo, state.people = conn, repo, people
+        state.refresher.rebind(repo, people)
+        rebuild_catalog(app)
+
+
+@router.post("/settings/restore", response_model=None)
+async def restore(request: Request, file: Annotated[UploadFile, File()]) -> Response:
+    state = request.app.state
+    data_dir: Path = state.settings.data_dir
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > MAX_UPLOAD_BYTES + CHUNK:
+        return _bad_request(request, "settings.error.too_large")
+    fd, upload_name = tempfile.mkstemp(prefix=".restore-upload-", suffix=".tmp", dir=data_dir)
+    os.close(fd)
+    fd, db_name = tempfile.mkstemp(prefix=".restore-db-", suffix=".tmp", dir=data_dir)
+    os.close(fd)
+    upload, staged = Path(upload_name), Path(db_name)
+    try:
+        await _receive(file, upload)
+        await asyncio.to_thread(_prepare_restore, upload, staged)
+        async with state.refresher.paused():
+            _swap_database(request.app, data_dir / DB_NAME, staged)
+    except RestoreError as exc:
+        return _bad_request(request, exc.key)
+    finally:
+        await file.close()
+        upload.unlink(missing_ok=True)
+        staged.unlink(missing_ok=True)
+    return _done(request, "restored")

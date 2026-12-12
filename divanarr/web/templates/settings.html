@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "base.html" import prefs_buttons with context %}
+{% block title %}{{ t('settings.title') }} · {{ t('app.title') }}{% endblock %}
+{% macro people_group(title, members) -%}
+{%- if members %}
+<h3 class="mt-4 text-xs font-semibold uppercase tracking-wide text-muted">{{ title }} · {{ members | length }}</h3>
+<ul class="mt-2 space-y-3">
+  {%- for person in members %}
+  {% include "partials/person_card.html" %}
+  {%- endfor %}
+</ul>
+{%- endif %}
+{%- endmacro %}
+{% block content %}
+<h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">{{ t('settings.title') }}</h1>
+
+{%- if error %}
+<div role="alert" class="mt-4 flex gap-3 rounded-2xl border border-danger bg-surface p-4">
+  <span class="text-danger">{{ icon("alert", "mt-0.5 h-5 w-5 shrink-0") }}</span>
+  <div class="min-w-0">
+    <p class="font-semibold">{{ t('settings.error.title') }}</p>
+    <p class="mt-1 break-words text-sm text-muted">{{ error }}</p>
+  </div>
+</div>
+{%- elif notice %}
+<div role="status" class="mt-4 flex items-center gap-3 rounded-2xl border border-border bg-surface p-4">
+  <span class="text-ok">{{ icon("check", "h-5 w-5 shrink-0") }}</span>
+  <p class="text-sm font-medium">{{ t('settings.notice.' ~ notice) }}</p>
+</div>
+{%- endif %}
+
+<div class="mt-4 grid gap-4 lg:grid-cols-2 lg:items-start">
+  <div class="space-y-4">
+    <section class="card" aria-labelledby="prefs-title">
+      <h2 id="prefs-title" class="card-title">{{ t('settings.prefs.title') }}</h2>
+      <div class="mt-2 flex flex-col gap-1">{{ prefs_buttons(menu=true) }}</div>
+    </section>
+
+    <section class="card" aria-labelledby="people-title">
+      <h2 id="people-title" class="card-title">{{ t('settings.people.title') }}</h2>
+      <p class="mt-1 text-sm text-muted">{{ t('settings.people.hint') }}</p>
+      {{ people_group(t('settings.people.household'), household) }}
+      {{ people_group(t('settings.people.friends'), friends) }}
+    </section>
+  </div>
+
+  <div class="space-y-4">
+    <section class="card" aria-labelledby="sources-title">
+      <div class="flex items-center justify-between gap-3">
+        <h2 id="sources-title" class="card-title">{{ t('settings.sources.title') }}</h2>
+        <button type="button" class="btn-secondary flex-none" hx-post="/refresh" hx-target="#status-chip" hx-swap="outerHTML">
+          {{ icon("refresh", "mr-2 h-4 w-4") }}{{ t('settings.sources.refresh') }}
+        </button>
+      </div>
+      {%- if runs %}
+      <ul class="mt-3 divide-y divide-border">
+        {%- for name, run in runs %}
+        <li class="py-3">
+          <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <span class="font-semibold">
+              {%- if name in ('jellyfin', 'plex', 'tracearr') %}{{ t('source.' ~ name) }}
+              {%- elif name == 'tracearr-seasons' %}{{ t('settings.source.tracearr-seasons') }}
+              {%- else %}{{ name }}{% endif -%}
+            </span>
+            {%- if run.ok %}
+            <span class="inline-flex items-center gap-1.5 text-sm font-semibold text-ok">{{ icon("check", "h-4 w-4") }}{{ t('settings.sources.ok') }}</span>
+            {%- else %}
+            <span class="inline-flex items-center gap-1.5 text-sm font-semibold text-danger">{{ icon("alert", "h-4 w-4") }}{{ t('settings.sources.error') }}</span>
+            {%- endif %}
+          </div>
+          <p class="mt-0.5 text-sm text-muted">
+            {{ t('settings.sources.last', when=ago(run.finished_at)) }} · {{ t('settings.sources.facts', n=run.facts) }}
+          </p>
+          {%- if not run.ok and run.error %}
+          <pre class="mt-2 whitespace-pre-wrap break-all rounded-xl bg-surface-2 p-3 font-mono text-xs leading-snug">{{ run.error }}</pre>
+          {%- endif %}
+        </li>
+        {%- endfor %}
+      </ul>
+      {%- else %}
+      <p class="mt-3 text-sm text-muted">{{ t('settings.sources.empty') }}</p>
+      {%- endif %}
+    </section>
+
+    <section class="card" aria-labelledby="diag-title">
+      <h2 id="diag-title" class="card-title">{{ t('settings.diag.title') }}</h2>
+      <p class="mt-1 text-sm text-muted">{{ t('settings.diag.hint') }}</p>
+      {%- if untitled %}
+      <details class="disclosure mt-3">
+        <summary class="disclosure-summary">
+          <span>{{ t('settings.diag.summary', n=untitled | length) }}</span>
+          <span class="disclosure-caret">{{ icon("back", "h-4 w-4 -rotate-90") }}</span>
+        </summary>
+        <ul class="mt-2 max-h-96 divide-y divide-border overflow-y-auto overscroll-contain rounded-xl border border-border">
+          {%- for title, username in untitled %}
+          <li class="px-3 py-2.5">
+            <p class="break-words text-sm font-medium">{{ title }}</p>
+            <p class="break-all text-xs text-muted">{{ t('settings.diag.account', user=username) }}</p>
+          </li>
+          {%- endfor %}
+        </ul>
+      </details>
+      {%- else %}
+      <p class="mt-3 inline-flex items-center gap-2 text-sm font-medium"><span class="text-ok">{{ icon("check", "h-4 w-4") }}</span>{{ t('settings.diag.empty') }}</p>
+      {%- endif %}
+    </section>
+
+    <section class="card" aria-labelledby="maint-title">
+      <h2 id="maint-title" class="card-title">{{ t('settings.maint.title') }}</h2>
+
+      <div class="mt-3">
+        <h3 class="font-semibold">{{ t('settings.maint.posters') }}</h3>
+        <p class="mt-0.5 text-sm text-muted">
+          {%- if poster_status.files == 1 %} {{ t('settings.maint.posters_status_one', size=poster_status.bytes | human_size) }}
+          {%- else %} {{ t('settings.maint.posters_status', n=poster_status.files, size=poster_status.bytes | human_size) }}{% endif %}
+        </p>
+        <form method="post" action="/settings/posters/clear" class="mt-3 flex"
+              hx-post="/settings/posters/clear" hx-swap="none" hx-confirm="{{ t('settings.maint.clear_confirm') }}">
+          <button type="submit" class="btn-secondary text-danger">{{ icon("trash", "mr-2 h-4 w-4") }}{{ t('settings.maint.clear') }}</button>
+        </form>
+      </div>
+
+      <div class="mt-5 border-t border-border pt-4">
+        <h3 class="font-semibold">{{ t('settings.maint.backup') }}</h3>
+        <p class="mt-0.5 text-sm text-muted">{{ t('settings.maint.backup_hint') }}</p>
+        <div class="mt-3 flex">
+          <a href="/settings/backup" class="btn-secondary" download>{{ icon("download", "mr-2 h-4 w-4") }}{{ t('settings.maint.download') }}</a>
+        </div>
+      </div>
+
+      <div class="mt-5 border-t border-border pt-4">
+        <h3 class="font-semibold">{{ t('settings.maint.restore') }}</h3>
+        <p class="mt-0.5 text-sm text-muted">{{ t('settings.maint.restore_hint') }}</p>
+        <form method="post" action="/settings/restore" enctype="multipart/form-data" class="mt-3 space-y-3"
+              data-confirm="{{ t('settings.maint.restore_confirm') }}">
+          <label for="restore-file" class="sr-only">{{ t('settings.maint.restore_file') }}</label>
+          <input type="file" id="restore-file" name="file" accept=".zip,application/zip" required class="file-input">
+          <div class="flex">
+            <button type="submit" class="btn-secondary">{{ icon("upload", "mr-2 h-4 w-4") }}{{ t('settings.maint.restore_button') }}</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

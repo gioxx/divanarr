@@ -256,3 +256,39 @@
     @apply w-9 shrink-0 pt-px text-sm font-semibold tabular-nums text-accent;
   }
 }
+
+@layer components {
+  /* Settings */
+  .card {
+    @apply rounded-2xl border border-border bg-surface p-4 shadow-sm;
+  }
+  .card-title {
+    @apply text-lg font-semibold tracking-tight;
+  }
+  .text-input {
+    @apply h-11 rounded-2xl border border-border bg-bg px-4 text-base text-text shadow-sm;
+    appearance: none;
+  }
+  .text-input:focus-visible {
+    outline-offset: 0;
+    border-color: var(--accent);
+  }
+  .disclosure-summary {
+    @apply flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-xl bg-surface-2 px-3 text-sm font-semibold;
+  }
+  .disclosure-caret {
+    @apply text-muted transition-transform;
+  }
+  .disclosure[open] .disclosure-caret {
+    @apply rotate-180;
+  }
+  .file-input {
+    @apply block w-full text-sm text-muted;
+  }
+  .file-input::file-selector-button {
+    @apply mr-3 min-h-11 cursor-pointer rounded-full border border-border bg-surface-2 px-4 text-sm font-semibold text-text;
+  }
+  .file-input::file-selector-button:hover {
+    background-color: var(--border);
+  }
+}
