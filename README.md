@@ -5,7 +5,7 @@ See what everyone on your couch has watched, across Jellyfin, Plex and Tracearr,
 ## Features
 
 - One catalog of what household members watched, merged from Jellyfin, Plex and Tracearr.
-- "All" view with movies and shows, show pages with season grids, and a history view.
+- "All" view with movies and shows, show pages with episode lists, and a history view.
 - Per-person watched status; a season counts as complete only when every regular episode is watched (specials are ignored).
 - Poster cache with configurable size and lifetime.
 - Mobile-first UI with bottom navigation on phones and a sidebar on larger screens.
@@ -29,9 +29,9 @@ All configuration is through environment variables.
 | `TRACEARR_URL` | | Tracearr base URL, e.g. `https://tracearr.example.local`. |
 | `TRACEARR_APIKEY` | | Tracearr public API key. |
 | `JELLYFIN_URL` | | Jellyfin base URL, e.g. `https://jellyfin.example.local`. |
-| `JELLYFIN_APIKEY` | | Jellyfin API key. |
+| `JELLYFIN_APIKEY` | | Jellyfin admin API key (created in the Jellyfin dashboard), so every user's watched status can be read. |
 | `PLEX_URL` | | Plex base URL, e.g. `https://plex.example.local`. |
-| `PLEX_TOKEN` | | Plex token. |
+| `PLEX_TOKEN` | | Token of the Plex server admin account. |
 | `REFRESH_MINUTES` | `30` | Interval between background refreshes. |
 | `WATCH_THRESHOLD` | `0.95` | Progress ratio counted as watched, only for sources without an explicit watched flag. |
 | `HTTP_TIMEOUT` | `10` | Timeout in seconds for calls to sources. |
@@ -58,7 +58,21 @@ Or use the included `docker-compose.yml`, filling in your own URLs and keys:
 docker compose up -d
 ```
 
-Images are published as `ghcr.io/gioxx/divanarr` and `gfsolone/divanarr`. The container runs as an unprivileged user and exposes `/healthz` for health checks.
+Images are published as `ghcr.io/gioxx/divanarr` and `gfsolone/divanarr`, starting with the first release tag. Until then, build the image locally:
+
+```bash
+docker build -t divanarr .
+```
+
+The container runs as an unprivileged user (uid 10001) and exposes `/healthz` for health checks. If you bind-mount a host folder on `/data` instead of using a named volume, make it writable by uid 10001:
+
+```bash
+mkdir -p ./data && sudo chown 10001 ./data
+```
+
+## Backup and restore
+
+Settings → Maintenance downloads a backup of the database and restores one. A restore upload goes through everything in front of the app: behind Cloudflare it is limited by Cloudflare's request body limit (about 100 MB on the Free and Pro plans). Restore larger backups from your LAN, connecting to the container directly.
 
 ## Security
 
