@@ -192,7 +192,7 @@ async def test_failed_post_leaves_ledger_untouched(repo, store, syncer, caplog):
     assert results[a].ok is False
     assert results[a].error == "server:500"
     assert (results[a].sent_movies, results[a].sent_episodes) == (0, 0)
-    assert ledger_rows(repo, a) == []  # no sends, no holds
+    assert [r["origin"] for r in ledger_rows(repo, a)] == ["baseline"]  # no sends; the hold is kept
     run_a = store.last_runs(a)[0]
     assert run_a["ok"] is False and run_a["error"] == "server:500"
     assert "access" not in json.dumps(run_a)
@@ -297,7 +297,7 @@ async def test_chunks_of_100(repo, store, syncer):
     assert len(ledger_rows(repo, acc)) == 150
 
 
-async def test_failure_in_a_later_chunk_records_nothing(repo, store, syncer):
+async def test_failure_in_a_later_chunk_keeps_accepted_chunks_and_holds(repo, store, syncer):
     """Named by the plan; a failed later chunk keeps the chunks already accepted."""
     seed_accounts(repo)
     repo.replace_facts(
@@ -316,10 +316,57 @@ async def test_failure_in_a_later_chunk_records_nothing(repo, store, syncer):
     assert route.call_count == 2
     assert results[acc] == AccountResult(False, 100, 0, [], "server:502")
     rows = ledger_rows(repo, acc)
-    assert len(rows) == 100
-    assert {r["origin"] for r in rows} == {"sync"}  # the hold waits for a successful run
+    assert len(rows) == 101
+    assert sorted({r["origin"] for r in rows}) == ["baseline", "sync"]  # the hold is kept
     run = store.last_runs(acc)[0]
     assert (run["ok"], run["sent_movies"], run["error"]) == (False, 100, "server:502")
+
+
+async def test_failed_run_keeps_mirror_absorptions(repo, store, syncer, clock):
+    seed_accounts(repo)
+    acc = store.add_account("ta", tokens("a"), BASELINE)
+    a_date = datetime(2026, 12, 11, 20, 0, tzinfo=UTC)
+
+    with respx.mock() as router:
+        route = router.post(HISTORY).mock(side_effect=ok_response)
+        repo.replace_facts("jellyfin:alice", [movie("jellyfin:alice", 1, watched_at=a_date)])
+        await syncer.run()  # A is sent
+        assert route.call_count == 1
+
+        # Within the mirror window: Plex mirrors A, and B's POST fails.
+        clock.now = NOW + timedelta(hours=1)
+        repo.replace_facts("plex:alice", [movie("plex:alice", 1, watched_at=a_date + timedelta(hours=1))])
+        repo.replace_facts(
+            "jellyfin:alice",
+            [movie("jellyfin:alice", 1, watched_at=a_date), movie("jellyfin:alice", 2)],
+        )
+        route.side_effect = [httpx.Response(502)]
+        failed = await syncer.run()
+        assert failed[acc].error == "server:502"
+        assert route.call_count == 2
+        assert [m["ids"]["tmdb"] for m in body(route.calls.last)["movies"]] == [2]
+
+        # After the window, a successful run sends B only, never A again.
+        clock.now = NOW + timedelta(hours=48)
+        route.side_effect = ok_response
+        results = await syncer.run()
+
+    assert results[acc].ok is True
+    assert route.call_count == 3
+    assert [m["ids"]["tmdb"] for m in body(route.calls.last)["movies"]] == [2]
+
+
+async def test_failed_run_records_holds_with_the_run(repo, store, syncer):
+    seed_accounts(repo)
+    repo.replace_facts(
+        "jellyfin:alice", [movie("jellyfin:alice", 1), movie("jellyfin:alice", 9, watched_at=OLD)]
+    )
+    acc = store.add_account("ta", tokens("a"), BASELINE)
+    with respx.mock() as router:
+        router.post(HISTORY).mock(return_value=httpx.Response(502))
+        await syncer.run()
+    assert [r["origin"] for r in ledger_rows(repo, acc)] == ["baseline"]
+    assert store.last_runs(acc)[0]["error"] == "server:502"
 
 
 async def test_next_run_sends_only_remaining_chunk(repo, store, syncer, clock):

@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -185,52 +185,27 @@ async def test_posts_spaced_one_second_per_token(tsettings: Settings):
         assert len(sleep.calls) == 1
 
 
-async def test_history_follows_pagination(tsettings: Settings):
+async def test_watched_lists_are_read_whole(tsettings: Settings):
+    rows = [{"plays": 1, "movie": {"ids": {"tmdb": n}}} for n in range(3)]
     with respx.mock() as router:
-        route = router.get(f"{API}/sync/history/movies").mock(
-            side_effect=[
-                httpx.Response(200, json=[{"id": p}], headers={"X-Pagination-Page-Count": "3"})
-                for p in (1, 2, 3)
-            ]
+        movies = router.get(f"{API}/sync/watched/movies").mock(
+            return_value=httpx.Response(200, json=rows, headers={"X-Pagination-Page-Count": "9"})
         )
-        rows = await make(tsettings).history(TOKENS, "movies")
-    assert [r["id"] for r in rows] == [1, 2, 3]
-    pages = [c.request.url.params for c in route.calls]
-    assert [p["page"] for p in pages] == ["1", "2", "3"]
-    assert all(p["limit"] == "1000" for p in pages)
+        shows = router.get(f"{API}/sync/watched/shows").mock(return_value=httpx.Response(200, json=[]))
+        client = make(tsettings)
+        assert await client.watched(TOKENS, "movies") == rows
+        assert await client.watched(TOKENS, "shows") == []
+    assert movies.call_count == 1 and shows.call_count == 1  # unpaged
+    assert movies.calls.last.request.headers["authorization"] == f"Bearer {ACCESS}"
+    assert "page" not in movies.calls.last.request.url.params
 
 
-async def test_history_over_page_cap_raises(tsettings: Settings):
+async def test_watched_maps_errors(tsettings: Settings):
     with respx.mock() as router:
-        route = router.get(f"{API}/sync/history/episodes").mock(
-            return_value=httpx.Response(200, json=[{"id": 1}], headers={"X-Pagination-Page-Count": "51"})
-        )
+        router.get(f"{API}/sync/watched/shows").mock(return_value=httpx.Response(503, text="x"))
         with pytest.raises(TraktError) as err:
-            await make(tsettings).history(TOKENS, "episodes")
-    assert err.value.kind == "history_too_large"
-    assert route.call_count == 1  # never a silently truncated history
-
-
-async def test_history_at_page_cap_is_read_whole(tsettings: Settings):
-    with respx.mock() as router:
-        route = router.get(f"{API}/sync/history/episodes").mock(
-            return_value=httpx.Response(200, json=[{"id": 1}], headers={"X-Pagination-Page-Count": "50"})
-        )
-        rows = await make(tsettings).history(TOKENS, "episodes")
-    assert route.call_count == 50 and len(rows) == 50
-
-
-async def test_history_sends_start_at(tsettings: Settings):
-    start = datetime(2026, 3, 1, 20, 0, tzinfo=timezone(timedelta(hours=2)))
-    with respx.mock() as router:
-        route = router.get(f"{API}/sync/history/movies").mock(
-            return_value=httpx.Response(200, json=[])
-        )
-        await make(tsettings).history(TOKENS, "movies", start_at=start)
-        await make(tsettings).history(TOKENS, "movies")
-    first, second = (c.request.url.params for c in route.calls)
-    assert first["start_at"] == "2026-03-01T18:00:00.000Z"
-    assert "start_at" not in second
+            await make(tsettings).watched(TOKENS, "shows")
+    assert (err.value.kind, err.value.status) == ("server", 503)
 
 
 async def test_secrets_not_in_error_text(tsettings: Settings):

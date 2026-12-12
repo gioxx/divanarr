@@ -243,7 +243,6 @@
   "trakt.backlog.error.server": "Trakt ha un problema. Riprova fra qualche minuto.",
   "trakt.backlog.error.network": "Impossibile raggiungere Trakt. Controlla la connessione e riprova.",
   "trakt.backlog.error.bad_request": "Trakt non ha accettato la richiesta. Riprova più tardi.",
-  "trakt.backlog.error.history_too_large": "La cronologia su Trakt è troppo grande per il confronto automatico (oltre 50.000 voci), quindi non si può preparare l'anteprima.",
   "trakt.backlog.changed": "L'anteprima è cambiata nel frattempo. Prepara di nuovo l'anteprima prima di inviare.",
   "settings.source.tracearr-plays": "Riproduzioni Tracearr",
   "trakt.backlog.dismiss_changed": "L'anteprima è cambiata. Preparala di nuovo.",

@@ -64,9 +64,9 @@ def _pending(client: TestClient, name: str = "carol") -> int:
     return acc
 
 
-def _mock_trakt_history(router: respx.MockRouter) -> None:
-    router.get(f"{API}/sync/history/movies").mock(return_value=httpx.Response(200, json=[]))
-    router.get(f"{API}/sync/history/episodes").mock(return_value=httpx.Response(200, json=[]))
+def _mock_trakt_watched(router: respx.MockRouter) -> None:
+    router.get(f"{API}/sync/watched/movies").mock(return_value=httpx.Response(200, json=[]))
+    router.get(f"{API}/sync/watched/shows").mock(return_value=httpx.Response(200, json=[]))
 
 
 def _at(client: TestClient, acc: int) -> str:
@@ -134,7 +134,7 @@ def test_backlog_preview_then_send_with_exclusions(tclient: TestClient, router: 
     _seed(tclient)
     store = tclient.app.state.trakt_store
     acc = _pending(tclient)
-    _mock_trakt_history(router)
+    _mock_trakt_watched(router)
     post = router.post(f"{API}/sync/history").mock(
         return_value=httpx.Response(200, json={"added": {"movies": 2, "episodes": 0},
                                                "not_found": {}})
@@ -170,7 +170,7 @@ def test_backlog_preview_then_send_with_exclusions(tclient: TestClient, router: 
 def test_backlog_send_without_javascript_redirects(tclient: TestClient, router: respx.MockRouter) -> None:
     _seed(tclient)
     acc = _pending(tclient)
-    _mock_trakt_history(router)
+    _mock_trakt_watched(router)
     router.post(f"{API}/sync/history").mock(
         return_value=httpx.Response(200, json={"added": {}, "not_found": {}})
     )
@@ -185,7 +185,7 @@ def test_backlog_send_refuses_stale_preview(tclient: TestClient, router: respx.M
     _seed(tclient)
     store = tclient.app.state.trakt_store
     acc = _pending(tclient)
-    _mock_trakt_history(router)
+    _mock_trakt_watched(router)
     post = router.post(f"{API}/sync/history").mock(return_value=httpx.Response(200, json={}))
     tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
     repo = tclient.app.state.repo
@@ -208,7 +208,7 @@ def test_backlog_send_refuses_stale_preview(tclient: TestClient, router: respx.M
 def test_backlog_send_needs_at_least_one_kept_title(tclient: TestClient, router: respx.MockRouter) -> None:
     _seed(tclient)
     acc = _pending(tclient)
-    _mock_trakt_history(router)
+    _mock_trakt_watched(router)
     post = router.post(f"{API}/sync/history").mock(return_value=httpx.Response(200, json={}))
     tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
     resp = tclient.post(f"/trakt/{acc}/backlog/send", data={"at": _at(tclient, acc)}, headers=HX)
@@ -222,7 +222,7 @@ def test_backlog_dismiss_excludes_everything(tclient: TestClient, router: respx.
     _seed(tclient)
     store = tclient.app.state.trakt_store
     acc = _pending(tclient)
-    _mock_trakt_history(router)
+    _mock_trakt_watched(router)
     post = router.post(f"{API}/sync/history").mock(return_value=httpx.Response(200, json={}))
     tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
     resp = tclient.post(f"/trakt/{acc}/backlog/dismiss", data={"at": _at(tclient, acc)}, headers=HX)
@@ -239,7 +239,7 @@ def test_backlog_send_refuses_a_form_from_an_older_preview(
     _seed(tclient)
     store = tclient.app.state.trakt_store
     acc = _pending(tclient)
-    _mock_trakt_history(router)
+    _mock_trakt_watched(router)
     post = router.post(f"{API}/sync/history").mock(return_value=httpx.Response(200, json={}))
     tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
     first_at = _at(tclient, acc)
@@ -265,8 +265,8 @@ def test_backlog_dismiss_with_a_stale_preview_prepares_a_fresh_one(
     _seed(tclient)
     store = tclient.app.state.trakt_store
     acc = _pending(tclient)
-    movies = router.get(f"{API}/sync/history/movies").mock(return_value=httpx.Response(200, json=[]))
-    router.get(f"{API}/sync/history/episodes").mock(return_value=httpx.Response(200, json=[]))
+    movies = router.get(f"{API}/sync/watched/movies").mock(return_value=httpx.Response(200, json=[]))
+    router.get(f"{API}/sync/watched/shows").mock(return_value=httpx.Response(200, json=[]))
     old = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
     tclient.app.state.repo.kv_set(
         f"trakt.backlog.{acc}",
@@ -293,7 +293,7 @@ def test_backlog_dismiss_without_preview_prepares_one_first(tclient: TestClient,
     _seed(tclient)
     store = tclient.app.state.trakt_store
     acc = _pending(tclient)
-    _mock_trakt_history(router)
+    _mock_trakt_watched(router)
     post = router.post(f"{API}/sync/history").mock(return_value=httpx.Response(200, json={}))
     resp = tclient.post(f"/trakt/{acc}/backlog/dismiss")
     assert resp.status_code == 303
@@ -304,24 +304,18 @@ def test_backlog_preview_error_shows_message_and_writes_nothing(tclient: TestCli
     _seed(tclient)
     store = tclient.app.state.trakt_store
     acc = _pending(tclient)
-    pages = {"x-pagination-page-count": "51"}
-    router.get(f"{API}/sync/history/movies").mock(
-        return_value=httpx.Response(200, json=[], headers=pages)
-    )
+    router.get(f"{API}/sync/watched/movies").mock(return_value=httpx.Response(500))
     resp = tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
     assert resp.status_code == 200
-    assert "too large" in resp.text
+    assert "Trakt had a problem" in resp.text
     assert "refresh-secret-456" not in resp.text and "access-secret-123" not in resp.text
     assert tclient.app.state.repo.kv_get(f"trakt.backlog.{acc}", None) is None
     assert store.sent_for(acc) == []
     assert f'hx-post="/trakt/{acc}/backlog/preview"' in resp.text  # can retry
     # other kinds read differently
-    router.get(f"{API}/sync/history/movies").mock(return_value=httpx.Response(401))
+    router.get(f"{API}/sync/watched/movies").mock(return_value=httpx.Response(401))
     auth = tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
-    assert "too large" not in auth.text and "Trakt" in auth.text
-    router.get(f"{API}/sync/history/movies").mock(return_value=httpx.Response(500))
-    server = tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
-    assert "Trakt" in server.text and "too large" not in server.text
+    assert "rejected the login" in auth.text and "Trakt had a problem" not in auth.text
 
 
 def test_backlog_routes_404_for_unknown_account_and_unconfigured(

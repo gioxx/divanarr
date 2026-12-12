@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -468,10 +469,19 @@ def _account_page(
     )
 
 
-def _backlog_reply(
+async def _backlog_reply(
     request: Request, account: TraktAccount, message: tuple[str, dict[str, Any]] | None = None
 ) -> Response:
-    """The backlog section again for htmx, the whole page for a plain form."""
+    """The backlog section again for htmx, the whole page for a plain form.
+
+    Built in a worker thread: the whole page reads and plans every source title.
+    """
+    return await asyncio.to_thread(_backlog_reply_sync, request, account, message)
+
+
+def _backlog_reply_sync(
+    request: Request, account: TraktAccount, message: tuple[str, dict[str, Any]] | None = None
+) -> Response:
     if is_htmx(request):
         return render(
             request, "partials/backlog.html",
@@ -520,13 +530,13 @@ async def backlog_preview(request: Request, account_id: int) -> Response:
     try:
         candidates = await request.app.state.trakt_syncer.preview_backlog(account_id)
     except TraktError as exc:
-        return _backlog_reply(request, account, (f"trakt.backlog.error.{exc.kind}", {}))
+        return await _backlog_reply(request, account, (f"trakt.backlog.error.{exc.kind}", {}))
     request.app.state.repo.kv_set(
         _backlog_key(account_id),
         {"at": _utc_iso(datetime.now(UTC)), "items": [_item(c) for c in candidates]},
     )
     if is_htmx(request):
-        return _backlog_reply(request, account)
+        return await _backlog_reply(request, account)
     return RedirectResponse(f"/trakt/{account_id}", status_code=303)
 
 
@@ -537,7 +547,7 @@ async def _finish_backlog(
     request.app.state.repo.kv_delete(_backlog_key(account.id))
     if result.ok:
         return _backlog_done(request, account.id)
-    return _backlog_reply(
+    return await _backlog_reply(
         request, account, ("trakt.backlog.send_failed", {"error": result.error or ""})
     )
 
@@ -556,16 +566,16 @@ async def backlog_send(
         return refused
     stored, stale = _stored_preview(request, account_id)
     if stored is None:
-        return _backlog_reply(request, account, ("trakt.backlog.missing", {}))
+        return await _backlog_reply(request, account, ("trakt.backlog.missing", {}))
     if stale:
-        return _backlog_reply(request, account, ("trakt.backlog.stale", {}))
+        return await _backlog_reply(request, account, ("trakt.backlog.stale", {}))
     if at != stored["at"]:  # the form was built from another preview: its indices mean other titles
-        return _backlog_reply(request, account, ("trakt.backlog.changed", {}))
+        return await _backlog_reply(request, account, ("trakt.backlog.changed", {}))
     items = stored["items"]
     indices = (_int(k) for k in keep or [])
     kept = {i for i in indices if i is not None and i < len(items)}
     if not kept:
-        return _backlog_reply(request, account, ("trakt.backlog.none_selected", {}))
+        return await _backlog_reply(request, account, ("trakt.backlog.none_selected", {}))
     previewed = {frozenset(i["key"]) for i in items}
     exclude = {frozenset(i["key"]) for n, i in enumerate(items) if n not in kept}
     return await _finish_backlog(request, account, previewed, exclude)
@@ -582,12 +592,12 @@ async def backlog_dismiss(
         return refused
     stored, stale = _stored_preview(request, account_id)
     if stored is not None and not stale and at != stored["at"]:
-        return _backlog_reply(request, account, ("trakt.backlog.dismiss_changed", {}))
+        return await _backlog_reply(request, account, ("trakt.backlog.dismiss_changed", {}))
     if stored is None or stale:
         try:
             items = [_item(c) for c in await request.app.state.trakt_syncer.preview_backlog(account_id)]
         except TraktError as exc:
-            return _backlog_reply(request, account, (f"trakt.backlog.error.{exc.kind}", {}))
+            return await _backlog_reply(request, account, (f"trakt.backlog.error.{exc.kind}", {}))
     else:
         items = stored["items"]
     keys = {frozenset(i["key"]) for i in items}

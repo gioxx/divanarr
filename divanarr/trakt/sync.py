@@ -4,11 +4,15 @@ Per account: plan, then (only when there is something to send) get fresh tokens
 and POST in chunks of `CHUNK_SIZE`. Each chunk Trakt accepts is written to the
 ledger at once, in its own transaction, so a later failure or a cancellation
 never resends it. A 401/403 forces one token refresh and one retry of the chunk.
-Holds and count updates are written, with the run record, only when every chunk
-succeeded; otherwise they wait for the next successful run. On a Trakt or
-network error the run is recorded with the error kind and status (never tokens
-or bodies) and the counts actually sent, and the next account runs. Any other
-error is logged and recorded as `internal:None`.
+Holds and count updates are written with the run record. On a Trakt or network
+error the holds and every count update that does not belong to a title left
+unsent are still written (a mirror absorbed in a failed run stays absorbed), the
+run is recorded with the error kind and status (never tokens or bodies) and the
+counts actually sent, and the next account runs. Any other error is logged and
+recorded as `internal:None`.
+
+Reading the source data and planning are CPU-bound; they run in a worker thread
+(`asyncio.to_thread`), which is safe because every repo read holds the repo's lock.
 
 The backlog (titles older than the account's baseline) is never sent by `run()`.
 `preview_backlog()` lists it, minus what Trakt already has, and `send_backlog()`
@@ -135,25 +139,31 @@ def _ids_tokens(ids: Any, namespace: Literal["movie", "show"]) -> frozenset[str]
 
 
 def _on_trakt(
-    movies: list[dict[str, Any]], episodes: list[dict[str, Any]]
+    movies: list[dict[str, Any]], shows: list[dict[str, Any]]
 ) -> Callable[[Candidate], bool]:
-    """A test for "Trakt already has this": movies by any id, episodes by show id and S/E."""
+    """A test for "Trakt already has this", from the `/sync/watched` lists.
+
+    Movies match by any id; episodes by any show id, season and episode number.
+    """
     movie_tokens: set[str] = set()
     for row in movies:
         movie = row.get("movie") if isinstance(row, dict) else None
         if isinstance(movie, dict):
             movie_tokens |= _ids_tokens(movie.get("ids"), "movie")
     episode_keys: set[tuple[str, int, int]] = set()
-    for row in episodes:
-        if not isinstance(row, dict):
+    for row in shows:
+        if not isinstance(row, dict) or not isinstance(row.get("show"), dict):
             continue
-        show, ep = row.get("show"), row.get("episode")
-        if not isinstance(show, dict) or not isinstance(ep, dict):
-            continue
-        season, number = ep.get("season"), ep.get("number")
-        if not isinstance(season, int) or not isinstance(number, int):
-            continue
-        episode_keys |= {(t, season, number) for t in _ids_tokens(show.get("ids"), "show")}
+        show_tokens = _ids_tokens(row["show"].get("ids"), "show")
+        seasons = row.get("seasons")
+        for season in seasons if isinstance(seasons, list) else []:
+            if not isinstance(season, dict) or not isinstance(season.get("number"), int):
+                continue
+            episodes = season.get("episodes")
+            for ep in episodes if isinstance(episodes, list) else []:
+                number = ep.get("number") if isinstance(ep, dict) else None
+                if isinstance(number, int):
+                    episode_keys |= {(t, season["number"], number) for t in show_tokens}
 
     def has(cand: Candidate) -> bool:
         if cand.kind == "movie":
@@ -232,7 +242,7 @@ class TraktSyncer:
                 accounts = [account] if account is not None else []
             if not accounts:
                 return {}
-            facts, plays, account_sources = self._source_data()
+            facts, plays, account_sources = await asyncio.to_thread(self._source_data)
             results: dict[int, AccountResult] = {}
             for account in accounts:
                 sent: list[Candidate] = []  # filled as chunks commit, kept on any error
@@ -258,16 +268,8 @@ class TraktSyncer:
         sent: list[Candidate],
     ) -> AccountResult:
         now = self._now()
-        plan = plan_account(
-            account,
-            facts,
-            plays,
-            account_sources,
-            self._store.rules(account.id),
-            self._store.sent_for(account.id),
-            timedelta(hours=self._settings.mirror_window_hours),
-            now,
-            "auto",
+        plan = await asyncio.to_thread(
+            self._plan, account, facts, plays, account_sources, now, "auto"
         )
         not_found: list[tuple[str, str]] = []
 
@@ -277,25 +279,40 @@ class TraktSyncer:
         try:
             await self._send_chunks(account, plan.send, commit, sent, not_found)
         except (TraktError, httpx.HTTPError) as exc:
-            return self._failed(account.id, sent, not_found, exc)
+            # The update of a title left unsent waits, so the next run sends it;
+            # every other update (a mirror absorbed, a blocked title) is kept.
+            accepted = {id(c) for c in sent}
+            unsent = {
+                c.ledger_id for c in plan.send if id(c) not in accepted and c.ledger_id is not None
+            }
+            with self._repo.transaction():
+                self._record_plan(account.id, plan, now, skip=unsent)
+                return self._failed(account.id, sent, not_found, exc)
 
         with self._repo.transaction():
-            if plan.hold:
-                self._store.record_sent(
-                    account.id, [ledger_entry(c, "baseline", now) for c in plan.hold]
-                )
-            for sent_id, counts in plan.count_updates:
-                self._store.update_counts(sent_id, counts)
+            self._record_plan(account.id, plan, now, skip=set())
             return self._finish(account.id, sent, plan.skipped + not_found, None)
 
-    def _backlog_account(self, account_id: int) -> TraktAccount:
-        account = self._store.get_account(account_id)
-        if account is None:
-            raise LookupError(f"Trakt account {account_id} not found")
-        return account
+    def _record_plan(self, account_id: int, plan: Plan, now: datetime, skip: set[int]) -> None:
+        """Write the plan's holds and its count updates, except those of `skip`."""
+        if plan.hold:
+            self._store.record_sent(
+                account_id, [ledger_entry(c, "baseline", now) for c in plan.hold]
+            )
+        for sent_id, counts in plan.count_updates:
+            if sent_id not in skip:
+                self._store.update_counts(sent_id, counts)
 
-    def _backlog_plan(self, account: TraktAccount, now: datetime) -> Plan:
-        facts, plays, account_sources = self._source_data()
+    def _plan(
+        self,
+        account: TraktAccount,
+        facts: list[WatchFact],
+        plays: list[Play],
+        account_sources: dict[str, str],
+        now: datetime,
+        mode: Literal["auto", "backlog"],
+    ) -> Plan:
+        """Plan one account. Blocking: call it through `asyncio.to_thread`."""
         return plan_account(
             account,
             facts,
@@ -305,28 +322,41 @@ class TraktSyncer:
             self._store.sent_for(account.id),
             timedelta(hours=self._settings.mirror_window_hours),
             now,
-            "backlog",
+            mode,
         )
+
+    def _backlog_account(self, account_id: int) -> TraktAccount:
+        account = self._store.get_account(account_id)
+        if account is None:
+            raise LookupError(f"Trakt account {account_id} not found")
+        return account
+
+    async def _backlog_plan(self, account: TraktAccount, now: datetime) -> Plan:
+        def build() -> Plan:
+            facts, plays, account_sources = self._source_data()
+            return self._plan(account, facts, plays, account_sources, now, "backlog")
+
+        return await asyncio.to_thread(build)
 
     async def preview_backlog(self, account_id: int) -> list[Candidate]:
         """The backlog to propose, oldest first. Never POSTs.
 
         Titles Trakt already has are dropped and recorded in the ledger as
-        `origin="trakt"`, so they are never proposed again. A Trakt error is
-        raised (for the UI to show) and nothing is written.
+        `origin="trakt"`, so they are never proposed again. They are found in
+        the whole watched lists, not in a dated history window: Trakt dates a
+        "watched on release" mark at the release date. A Trakt error is raised
+        (for the UI to show) and nothing is written.
         """
         async with self._lock:
             account = self._backlog_account(account_id)
             now = self._now()
-            plan = self._backlog_plan(account, now)
+            plan = await self._backlog_plan(account, now)
             if not plan.send:
                 return []
-            # Trakt history from just before the oldest candidate: enough to match.
-            start_at = min(c.watched_at for c in plan.send) - timedelta(days=1)
             tokens = await self._keeper.fresh(account)
-            movies = await self._client.history(tokens, "movies", start_at)
-            episodes = await self._client.history(tokens, "episodes", start_at)
-            on_trakt = _on_trakt(movies, episodes)
+            movies = await self._client.watched(tokens, "movies")
+            shows = await self._client.watched(tokens, "shows")
+            on_trakt = _on_trakt(movies, shows)
             keep: list[Candidate] = []
             with self._repo.transaction():
                 for cand in plan.send:
@@ -370,7 +400,7 @@ class TraktSyncer:
         sent: list[Candidate],
     ) -> AccountResult:
         now = self._now()
-        plan = self._backlog_plan(account, now)
+        plan = await self._backlog_plan(account, now)
         to_send: list[Candidate] = []
         excluded: list[Candidate] = []
         unseen = 0

@@ -92,21 +92,33 @@ def ok_response(request: httpx.Request) -> httpx.Response:
     return httpx.Response(201, json={"added": {}, "not_found": {"movies": [], "shows": []}})
 
 
-def mock_history(router, movies=(), episodes=()) -> None:
-    router.get(f"{HISTORY}/movies").mock(return_value=httpx.Response(200, json=list(movies)))
-    router.get(f"{HISTORY}/episodes").mock(return_value=httpx.Response(200, json=list(episodes)))
+WATCHED = f"{API}/sync/watched"
 
 
-def trakt_movie(**ids) -> dict:
-    return {"id": 1, "type": "movie", "movie": {"title": "x", "ids": {"trakt": 9, **ids}}}
+def mock_watched(router, movies=(), shows=()) -> None:
+    router.get(f"{WATCHED}/movies").mock(return_value=httpx.Response(200, json=list(movies)))
+    router.get(f"{WATCHED}/shows").mock(return_value=httpx.Response(200, json=list(shows)))
 
 
-def trakt_episode(season, number, **show_ids) -> dict:
+def trakt_movie(last_watched_at="2026-01-01T00:00:00.000Z", **ids) -> dict:
     return {
-        "id": 2,
-        "type": "episode",
-        "episode": {"season": season, "number": number, "ids": {"trakt": 77, "tvdb": 999999}},
-        "show": {"title": "Show", "ids": {"trakt": 5, **show_ids}},
+        "plays": 1,
+        "last_watched_at": last_watched_at,
+        "movie": {"title": "x", "year": 2020, "ids": {"trakt": 9, **ids}},
+    }
+
+
+def trakt_show(episodes, **show_ids) -> dict:
+    seasons: dict[int, list[dict]] = {}
+    for season, number in episodes:
+        seasons.setdefault(season, []).append(
+            {"number": number, "plays": 1, "last_watched_at": "2026-01-01T00:00:00.000Z"}
+        )
+    return {
+        "plays": len(episodes),
+        "last_watched_at": "2026-01-01T00:00:00.000Z",
+        "show": {"title": "Show", "year": 2020, "ids": {"trakt": 5, **show_ids}},
+        "seasons": [{"number": n, "episodes": eps} for n, eps in seasons.items()],
     }
 
 
@@ -126,7 +138,7 @@ def keys(preview) -> set[frozenset[str]]:
 
 async def preview_of(syncer: TraktSyncer, acc: int, **history):
     with respx.mock() as router:
-        mock_history(router, **history)
+        mock_watched(router, **history)
         return await syncer.preview_backlog(acc)
 
 
@@ -137,7 +149,7 @@ async def test_preview_sends_nothing(repo, store, syncer):
 
     with respx.mock(assert_all_called=False) as router:
         post = router.post(HISTORY).mock(side_effect=ok_response)
-        mock_history(router)
+        mock_watched(router)
         preview = await syncer.preview_backlog(acc)
 
     assert post.call_count == 0
@@ -153,48 +165,38 @@ async def test_preview_works_on_a_disabled_account(repo, store, syncer):
     assert [c.title for c in await preview_of(syncer, acc)] == ["Movie 1"]
 
 
-async def test_preview_bounds_the_history_fetch(repo, store, syncer):
+async def test_preview_uses_the_whole_watched_lists(repo, store, syncer):
+    """Trakt dates a "watched on release" mark at the release date: older than any
+    candidate. The whole watched list still finds it, so it is dropped."""
     seed_alice(repo)
     repo.replace_facts("jellyfin:alice", [movie(1), movie(2, watched_at=OLDER), episode(100, 1, 1)])
     acc = add_account(store)
 
     with respx.mock() as router:
-        movies = router.get(f"{HISTORY}/movies").mock(return_value=httpx.Response(200, json=[]))
-        episodes = router.get(f"{HISTORY}/episodes").mock(return_value=httpx.Response(200, json=[]))
-        await syncer.preview_backlog(acc)
+        movies = router.get(f"{WATCHED}/movies").mock(
+            return_value=httpx.Response(
+                200, json=[trakt_movie(last_watched_at="1999-03-31T00:00:00.000Z", tmdb=2)]
+            )
+        )
+        shows = router.get(f"{WATCHED}/shows").mock(return_value=httpx.Response(200, json=[]))
+        preview = await syncer.preview_backlog(acc)
 
-    # The oldest candidate's date minus one day.
-    for route in (movies, episodes):
-        assert route.calls.last.request.url.params["start_at"] == "2026-02-28T20:00:00.000Z"
+    assert sorted(c.title for c in preview) == ["Episode 1", "Movie 1"]
+    for route in (movies, shows):
+        assert route.call_count == 1
+        assert "start_at" not in route.calls.last.request.url.params
+        assert "page" not in route.calls.last.request.url.params
+    assert [e.origin for e in ledger(store, acc)] == ["trakt"]
 
 
-async def test_preview_without_candidates_skips_the_history_fetch(repo, store, syncer):
+async def test_preview_without_candidates_skips_the_watched_fetch(repo, store, syncer):
     seed_alice(repo)
     repo.replace_facts("jellyfin:alice", [movie(1, watched_at=D)])  # after the baseline only
     acc = add_account(store)
     with respx.mock(assert_all_called=False) as router:
-        mock_history(router)
+        mock_watched(router)
         assert await syncer.preview_backlog(acc) == []
         assert not any(route.called for route in router.routes)
-
-
-async def test_preview_history_too_large_raises_and_writes_nothing(repo, store, syncer):
-    seed_alice(repo)
-    repo.replace_facts("jellyfin:alice", [movie(1), movie(2)])
-    acc = add_account(store)
-
-    with respx.mock(assert_all_called=False) as router:
-        router.get(f"{HISTORY}/movies").mock(
-            return_value=httpx.Response(
-                200, json=[trakt_movie(tmdb=1)], headers={"X-Pagination-Page-Count": "51"}
-            )
-        )
-        router.get(f"{HISTORY}/episodes").mock(return_value=httpx.Response(200, json=[]))
-        with pytest.raises(TraktError) as err:
-            await syncer.preview_backlog(acc)
-
-    assert err.value.kind == "history_too_large"
-    assert ledger(store, acc) == []
 
 
 async def test_preview_drops_titles_already_on_trakt_and_records_them(repo, store, syncer):
@@ -211,10 +213,10 @@ async def test_preview_drops_titles_already_on_trakt_and_records_them(repo, stor
 
     with respx.mock(assert_all_called=False) as router:
         post = router.post(HISTORY).mock(side_effect=ok_response)
-        mock_history(
+        mock_watched(
             router,
             movies=[trakt_movie(imdb="tt0000002"), trakt_movie(tmdb=3)],
-            episodes=[trakt_episode(1, 2, tvdb=100), trakt_episode(1, 5, tvdb=200)],
+            shows=[trakt_show([(1, 2)], tvdb=100), trakt_show([(1, 5), (2, 1)], tvdb=200)],
         )
         preview = await syncer.preview_backlog(acc)
     assert post.call_count == 0
@@ -244,8 +246,8 @@ async def test_preview_trakt_error_raises_and_writes_nothing(repo, store, syncer
     acc = add_account(store)
 
     with respx.mock() as router:
-        router.get(f"{HISTORY}/movies").mock(return_value=httpx.Response(200, json=[trakt_movie(tmdb=1)]))
-        router.get(f"{HISTORY}/episodes").mock(return_value=httpx.Response(500))
+        router.get(f"{WATCHED}/movies").mock(return_value=httpx.Response(200, json=[trakt_movie(tmdb=1)]))
+        router.get(f"{WATCHED}/shows").mock(return_value=httpx.Response(500))
         with pytest.raises(TraktError):
             await syncer.preview_backlog(acc)
 
@@ -334,7 +336,7 @@ async def test_excluded_titles_not_proposed_again(repo, store, syncer):
 
     with respx.mock(assert_all_called=False) as router:
         post = router.post(HISTORY).mock(side_effect=ok_response)
-        mock_history(router)
+        mock_watched(router)
         assert await syncer.preview_backlog(acc) == []
         result = await syncer.send_backlog(acc, keys(preview), set())
         assert result.sent_movies == result.sent_episodes == 0

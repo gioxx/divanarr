@@ -243,7 +243,6 @@
   "trakt.backlog.error.server": "Trakt had a problem. Try again in a few minutes.",
   "trakt.backlog.error.network": "Could not reach Trakt. Check the connection and try again.",
   "trakt.backlog.error.bad_request": "Trakt did not accept the request. Try again later.",
-  "trakt.backlog.error.history_too_large": "The Trakt history is too large to compare with automatically (over 50,000 entries), so no preview can be prepared.",
   "trakt.backlog.changed": "The preview changed in the meantime. Prepare the preview again before sending.",
   "settings.source.tracearr-plays": "Tracearr plays",
   "trakt.backlog.dismiss_changed": "The preview changed. Prepare it again.",
