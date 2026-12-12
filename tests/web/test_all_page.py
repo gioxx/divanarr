@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
+from divanarr import i18n
 from divanarr.catalog import build_catalog
 from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
 
@@ -122,7 +123,8 @@ def test_accent_insensitive_search(seeded: TestClient) -> None:
 
 
 def test_no_results_message(seeded: TestClient) -> None:
-    assert "zzz" in seeded.get("/all", params={"q": "zzz"}).text
+    body = seeded.get("/all", params={"q": "zzz"}).text
+    assert i18n.t("en", "all.empty.no_match", q="zzz") in body.split('id="results"', 1)[1]
 
 
 def test_set_people_persists_selection(seeded: TestClient) -> None:
