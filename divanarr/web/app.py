@@ -18,12 +18,33 @@ from divanarr.people import PeopleService
 from divanarr.posters import PosterCache
 from divanarr.refresh import Refresher
 from divanarr.sources import Source, build_sources
+from divanarr.trakt.client import TraktClient
+from divanarr.trakt.store import TokenKeeper, TraktStore
+from divanarr.trakt.sync import TraktSyncer
 from divanarr.web import routes_all, routes_history, routes_misc, routes_settings
 from divanarr.web.deps import rebuild_catalog
 from divanarr.web.origin import SameOriginMiddleware
 
 logger = logging.getLogger("divanarr.web")
 STATIC_DIR = Path(__file__).parent / "static"
+
+
+async def _sync_trakt(syncer: TraktSyncer) -> None:
+    try:
+        await syncer.run()
+    except Exception:
+        logger.exception("trakt sync failed")
+
+
+def _after_refresh(app: FastAPI) -> None:
+    """Rebuild the catalog, then sync Trakt in the background when it is configured."""
+    rebuild_catalog(app)
+    syncer = app.state.trakt_syncer
+    if syncer is None:
+        return
+    task = asyncio.get_running_loop().create_task(_sync_trakt(syncer))
+    app.state.tasks.add(task)
+    task.add_done_callback(app.state.tasks.discard)
 
 
 def create_app(
@@ -46,12 +67,23 @@ def create_app(
         state.conn = conn
         state.repo = repo
         state.people = people
+        state.tasks = set()
+        state.trakt_client = None
+        state.trakt_store = None
+        state.trakt_keeper = None
+        state.trakt_syncer = None
+        if settings.has_trakt:
+            state.trakt_client = TraktClient(settings)
+            state.trakt_store = TraktStore(repo)
+            state.trakt_keeper = TokenKeeper(state.trakt_store, state.trakt_client)
+            state.trakt_syncer = TraktSyncer(
+                repo, state.trakt_store, state.trakt_keeper, state.trakt_client, people, settings
+            )
         rebuild_catalog(app)
         state.refresher = Refresher(
-            repo, people, active_sources, on_done=lambda: rebuild_catalog(app)
+            repo, people, active_sources, on_done=lambda: _after_refresh(app)
         )
         state.posters = PosterCache(settings)
-        state.tasks = set()
         if start_background:
             state.tasks.add(asyncio.create_task(state.refresher.loop(settings.refresh_minutes)))
         try:
@@ -68,6 +100,8 @@ def create_app(
                 except Exception:
                     logger.exception("closing source %s failed", source.name)
             await state.posters.aclose()
+            if state.trakt_client is not None:
+                await state.trakt_client.aclose()
             with state.repo.lock:
                 state.conn.close()
 
