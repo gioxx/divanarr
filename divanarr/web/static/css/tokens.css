@@ -1,5 +1,7 @@
 /* Divanarr design tokens. Hex only: tests/test_contrast.py checks every
-   text/background pair against WCAG AA (>= 4.5:1) in both themes. */
+   text/background pair against WCAG AA (>= 4.5:1) in both themes.
+   The data-theme=system blocks are the no-JS fallback (the inline head script
+   normally swaps "system" for light/dark); the test asserts they stay equal. */
 
 :root[data-theme=light] {
   color-scheme: light;
@@ -27,4 +29,36 @@
   --accent-text: #1f130d;
   --danger: #f2836f;
   --ok: #6fc28c;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme=system] {
+    color-scheme: light;
+    --bg: #f7f1ea;
+    --surface: #fffbf6;
+    --surface-2: #efe6dc;
+    --text: #2b211b;
+    --text-muted: #6a5a4e;
+    --border: #e2d6c9;
+    --accent: #b0502a;
+    --accent-text: #fffaf5;
+    --danger: #b3261e;
+    --ok: #2e7a47;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme=system] {
+    color-scheme: dark;
+    --bg: #16120f;
+    --surface: #201a16;
+    --surface-2: #2b231e;
+    --text: #f2ebe3;
+    --text-muted: #b8a899;
+    --border: #3b312a;
+    --accent: #e58a62;
+    --accent-text: #1f130d;
+    --danger: #f2836f;
+    --ok: #6fc28c;
+  }
 }

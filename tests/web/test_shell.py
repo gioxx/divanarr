@@ -123,3 +123,14 @@ def test_missing_it_key_falls_back_to_en(monkeypatch) -> None:
 
 def test_locales_have_same_keys() -> None:
     assert set(i18n._CATALOGS["en"]) == set(i18n._CATALOGS["it"])
+
+
+def test_lang_toggle_name_contains_visible_text(client: TestClient) -> None:
+    client.cookies.set("lang", "it")
+    body = client.get("/_shell").text
+    button = re.search(r'<button[^>]*name="lang"[^>]*class="btn-icon"[^>]*>(.*?)</button>', body, re.S)
+    assert button
+    assert 'value="en"' in button.group(0)
+    assert 'lang="en"' in button.group(0)
+    assert 'aria-label="EN — Switch to English"' in button.group(0)
+    assert re.sub(r"<[^>]+>", "", button.group(1)).strip() == "EN"

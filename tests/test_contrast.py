@@ -9,8 +9,10 @@ PAIRS = [
     ("text", "surface-2"),
     ("text-muted", "bg"),
     ("text-muted", "surface"),
+    ("text-muted", "surface-2"),
     ("accent-text", "accent"),
     ("danger", "surface"),
+    ("danger", "surface-2"),
     ("accent", "surface"),
 ]
 
@@ -18,6 +20,17 @@ PAIRS = [
 def _theme_tokens(css: str, theme: str) -> dict[str, str]:
     block = re.search(r":root\[data-theme=" + theme + r"\]\s*\{(.*?)\}", css, re.S)
     assert block, f"no :root[data-theme={theme}] block"
+    return dict(re.findall(r"--([a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;", block.group(1)))
+
+
+def _system_tokens(css: str, scheme: str) -> dict[str, str]:
+    block = re.search(
+        r"@media\s*\(prefers-color-scheme:\s*" + scheme + r"\)\s*\{\s*"
+        r":root\[data-theme=system\]\s*\{(.*?)\}",
+        css,
+        re.S,
+    )
+    assert block, f"no system fallback block for {scheme}"
     return dict(re.findall(r"--([a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;", block.group(1)))
 
 
@@ -48,3 +61,11 @@ def test_token_pairs_meet_wcag_aa() -> None:
             if ratio < 4.5:
                 failures.append(f"{theme}: {fg}/{bg} = {ratio:.2f}")
     assert not failures, failures
+
+
+def test_system_theme_fallback_matches_explicit_themes() -> None:
+    css = TOKENS.read_text()
+    for theme in ("light", "dark"):
+        explicit = _theme_tokens(css, theme)
+        assert len(explicit) == 10
+        assert _system_tokens(css, theme) == explicit

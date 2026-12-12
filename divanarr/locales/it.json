@@ -18,7 +18,6 @@
   "theme.switch": "Tema: {current}. Passa a {next}",
   "lang.label": "Lingua",
   "lang.switch": "Switch to English",
-  "lang.short": "IT",
   "errors.title": "Alcune sorgenti non si sono aggiornate",
   "time.just_now": "adesso",
   "time.minutes_ago": "{n} min fa",

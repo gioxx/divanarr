@@ -18,7 +18,6 @@
   "theme.switch": "Theme: {current}. Switch to {next}",
   "lang.label": "Language",
   "lang.switch": "Passa all'italiano",
-  "lang.short": "EN",
   "errors.title": "Some sources could not be refreshed",
   "time.just_now": "just now",
   "time.minutes_ago": "{n} min ago",

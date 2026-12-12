@@ -10,11 +10,13 @@
           title="{{ t('theme.switch', current=t('theme.' ~ theme), next=t('theme.' ~ next_theme)) }}">
     {{ icon(theme) }}{% if menu %}<span>{{ t('theme.label') }}: {{ t('theme.' ~ theme) }}</span>{% endif %}
   </button>
-  <button type="submit" name="lang" value="{{ 'en' if lang == 'it' else 'it' }}"
+  {%- set other = 'en' if lang == 'it' else 'it' %}
+  <button type="submit" name="lang" value="{{ other }}" lang="{{ other }}"
           class="{{ 'menu-item' if menu else 'btn-icon' }}"
-          aria-label="{{ t('lang.switch') }}" title="{{ t('lang.switch') }}">
+          {%- if not menu %} aria-label="{{ other | upper }} — {{ t('lang.switch') }}"{% endif %}
+          title="{{ t('lang.switch') }}">
     {%- if menu %}{{ icon("globe") }}<span>{{ t('lang.switch') }}</span>
-    {%- else %}<span class="text-xs font-bold tracking-wide">{{ t('lang.short') }}</span>{% endif -%}
+    {%- else %}<span class="text-xs font-bold tracking-wide">{{ other | upper }}</span>{% endif -%}
   </button>
 </form>
 {%- endmacro -%}
