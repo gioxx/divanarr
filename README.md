@@ -2,6 +2,8 @@
 
 See what everyone on your couch has watched, across Jellyfin, Plex and Tracearr, in one place. ("Divano" is Italian for couch.)
 
+Divanarr rises from the ashes of my two earlier apps, [watched-by-all](https://github.com/gioxx/watched-by-all) and [trakt-multi-scrobbler](https://github.com/gioxx/trakt-multi-scrobbler), and replaces both.
+
 ## Features
 
 - One catalog of what household members watched, merged from Jellyfin, Plex and Tracearr.
@@ -12,7 +14,9 @@ See what everyone on your couch has watched, across Jellyfin, Plex and Tracearr,
 - Light, dark and system themes; English and Italian.
 - Single container, all data in one volume (SQLite database and posters).
 
-Plex friends are available only through Tracearr. Trakt sync is coming in a later release.
+- Optional Trakt sync: send what your household watched to one or more Trakt accounts, with per-title rules.
+
+Plex friends are available only through Tracearr.
 
 ## Requirements
 
@@ -74,6 +78,28 @@ The container runs as an unprivileged user (uid 10001) and exposes `/healthz` fo
 ```bash
 mkdir -p ./data && sudo chown 10001 ./data
 ```
+
+## Trakt
+
+Trakt is optional and stays off until you set `TRAKT_CLIENT_ID` and `TRAKT_CLIENT_SECRET`.
+
+1. Create a Trakt API app at <https://trakt.tv/oauth/applications> (any name; use `urn:ietf:wg:oauth:2.0:oob` as redirect URI) and copy its client id and secret into the two variables.
+2. Restart Divanarr and open **Trakt** in the navigation. Choose **Connect a Trakt account**: the device flow shows a code and a link. Open the link, enter the code and approve. Repeat for every Trakt account you want to feed.
+3. Choose whose watches go to Trakt ("source people"). With none selected, the whole household counts.
+
+How it works:
+
+- **Rules.** Each Trakt account has its own rule per title: default, send or block. By default movies go to every account and shows to none, so opt shows in per account from **Titles and rules**.
+- **Writes.** Every write is a history entry with the original watch date. A title is sent once per account, and a rewatch only when it is a new play. A title with no TMDB, IMDb or TVDB id is never sent and is listed as skipped.
+- **Baseline.** Nothing watched before an account was connected is sent automatically.
+- **Backlog preview.** Older history is proposed in a preview: uncheck what you do not want, then send, or dismiss it.
+- **Timing.** A sync runs after every refresh. When Tracearr is configured, `TRAKT_EVENTS` makes Divanarr listen to its events and refresh early when a stream stops.
+
+### Import from trakt-multi-scrobbler
+
+Settings has an "Import from trakt-multi-scrobbler" card. Upload the backup ZIP of the old app: it brings over the accounts with their tokens, the per-title rules, the selected Jellyfin users (as source people) and the point each account had synced to. What the old app already sent is recorded without sending it again. Run a refresh first, so there is history to match against. Each imported account then waits for a backlog preview.
+
+Use the **same** Trakt client id and secret as the old app: the imported tokens were issued to that app and stay valid only with its credentials.
 
 ## Backup and restore
 

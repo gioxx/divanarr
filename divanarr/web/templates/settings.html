@@ -60,7 +60,7 @@
           <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <span class="font-semibold">
               {%- if name in ('jellyfin', 'plex', 'tracearr') %}{{ t('source.' ~ name) }}
-              {%- elif name == 'tracearr-seasons' %}{{ t('settings.source.tracearr-seasons') }}
+              {%- elif name in ('tracearr-seasons', 'tracearr-plays') %}{{ t('settings.source.' ~ name) }}
               {%- else %}{{ name }}{% endif -%}
             </span>
             {%- if run.ok %}
@@ -80,6 +80,79 @@
       </ul>
       {%- else %}
       <p class="mt-3 text-sm text-muted">{{ t('settings.sources.empty') }}</p>
+      {%- endif %}
+      <div class="mt-3 border-t border-border pt-3" id="trakt-source">
+        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <span class="font-semibold">{{ t('settings.sources.trakt') }}</span>
+          {%- if trakt %}
+          <span class="text-sm font-semibold">{{ t('settings.sources.trakt_accounts_one' if trakt.accounts == 1 else 'settings.sources.trakt_accounts_other', n=trakt.accounts) }}</span>
+          {%- else %}
+          <span class="text-sm text-muted">{{ t('settings.sources.trakt_off') }}</span>
+          {%- endif %}
+        </div>
+        {%- if trakt %}
+        <p class="mt-0.5 text-sm text-muted">
+          {%- if trakt.last %}{{ t('settings.sources.trakt_last', when=ago(trakt.last)) }}{% else %}{{ t('settings.sources.trakt_never') }}{% endif %}
+          {%- if trakt.listener is not none %} · {{ t('settings.sources.listener_on' if trakt.listener else 'settings.sources.listener_off') }}{% endif %}
+        </p>
+        {%- endif %}
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="import-title">
+      <h2 id="import-title" class="card-title">{{ t('settings.import.title') }}</h2>
+      <p class="mt-1 text-sm text-muted">{{ t('settings.import.hint') }}</p>
+      {%- if imported %}
+      <div role="status" class="mt-3 rounded-2xl border border-border bg-surface-2 p-4">
+        <p class="inline-flex items-center gap-2 font-semibold"><span class="text-ok">{{ icon("check", "h-5 w-5 shrink-0") }}</span>{{ t('settings.import.done') }}</p>
+        <ul class="mt-2 space-y-1 break-words text-sm">
+          <li>{{ t('settings.import.accounts', names=imported.accounts | join(', ')) }}</li>
+          <li>{{ t('settings.import.rules', n=imported.rules_mapped) }}</li>
+          <li>{%- if imported.source_people %}{{ t('settings.import.people', names=imported.source_people | join(', ')) }}{% else %}{{ t('settings.import.people_all') }}{% endif %}</li>
+          {%- for user, n in imported.seeded.items() %}
+          <li>{{ t('settings.import.seeded', user=user, n=n) }}</li>
+          {%- endfor %}
+        </ul>
+        {%- if imported.rules_unmapped %}
+        <details class="disclosure mt-3">
+          <summary class="disclosure-summary">
+            <span>{{ t('settings.import.unmapped', n=imported.rules_unmapped | length) }}</span>
+            <span class="disclosure-caret">{{ icon("back", "h-4 w-4 -rotate-90") }}</span>
+          </summary>
+          <ul class="mt-2 max-h-64 divide-y divide-border overflow-y-auto overscroll-contain rounded-xl border border-border">
+            {%- for key in imported.rules_unmapped %}
+            <li class="break-all px-3 py-2 font-mono text-xs">{{ key }}</li>
+            {%- endfor %}
+          </ul>
+        </details>
+        {%- endif %}
+        {%- if imported.warnings %}
+        <p class="mt-3 text-sm font-semibold">{{ t('settings.import.warnings') }}</p>
+        <ul class="mt-1 list-disc space-y-1 pl-5 text-sm text-muted">
+          {%- for warning in imported.warnings %}<li class="break-words">{{ warning }}</li>{% endfor %}
+        </ul>
+        {%- endif %}
+        <p class="mt-3 text-sm text-muted">{{ t('settings.import.pending') }}</p>
+        <div class="mt-3 flex"><a href="/trakt" class="btn-secondary">{{ t('settings.import.open') }}</a></div>
+      </div>
+      {%- endif %}
+      {%- if trakt %}
+      <form method="post" action="/settings/import/trakt" enctype="multipart/form-data" class="mt-3 space-y-3">
+        <label for="import-file" class="sr-only">{{ t('settings.import.file') }}</label>
+        <input type="file" id="import-file" name="file" accept=".zip,application/zip" required class="file-input">
+        <div class="flex">
+          <button type="submit" class="btn-secondary">{{ icon("upload", "mr-2 h-4 w-4") }}{{ t('settings.import.button') }}</button>
+        </div>
+      </form>
+      {%- else %}
+      <p class="mt-3 text-sm text-muted" id="import-disabled">{{ t('settings.import.disabled') }}</p>
+      <fieldset disabled class="mt-3 space-y-3 opacity-60">
+        <label for="import-file" class="sr-only">{{ t('settings.import.file') }}</label>
+        <input type="file" id="import-file" accept=".zip,application/zip" class="file-input" aria-describedby="import-disabled">
+        <div class="flex">
+          <button type="button" class="btn-secondary">{{ icon("upload", "mr-2 h-4 w-4") }}{{ t('settings.import.button') }}</button>
+        </div>
+      </fieldset>
       {%- endif %}
     </section>
 

@@ -249,7 +249,8 @@ def test_backlog_send_refuses_a_form_from_an_older_preview(
     for action, data in (("send", {"keep": ["0", "1", "2"]}), ("dismiss", {})):
         resp = tclient.post(f"/trakt/{acc}/backlog/{action}", data={**data, "at": first_at},
                             headers=HX)
-        assert "Prepare the preview again" in resp.text and "HX-Refresh" not in resp.headers
+        wording = "Prepare the preview again" if action == "send" else "Prepare it again"
+        assert wording in resp.text and "HX-Refresh" not in resp.headers
     none = tclient.post(f"/trakt/{acc}/backlog/send", data={"keep": ["0"]}, headers=HX)
     assert "Prepare the preview again" in none.text  # a form with no version is refused too
     assert post.call_count == 0 and store.sent_for(acc) == []
@@ -282,7 +283,8 @@ def test_backlog_routes_need_a_pending_backlog(tclient: TestClient) -> None:
     _seed(tclient)
     acc = tclient.app.state.trakt_store.add_account("dave", TOKENS, baseline_at=NOW)  # "none"
     for action in ("preview", "send", "dismiss"):
-        assert tclient.post(f"/trakt/{acc}/backlog/{action}", headers=HX).status_code == 409
+        hx = tclient.post(f"/trakt/{acc}/backlog/{action}", headers=HX)
+        assert hx.status_code == 200 and hx.headers["HX-Refresh"] == "true"  # never a silent 409
         plain = tclient.post(f"/trakt/{acc}/backlog/{action}")
         assert plain.status_code == 303 and plain.headers["location"] == f"/trakt/{acc}"
 
@@ -329,3 +331,16 @@ def test_backlog_routes_404_for_unknown_account_and_unconfigured(
         assert tclient.post(f"/trakt/999/backlog/{action}").status_code == 404
         assert client.post(f"/trakt/1/backlog/{action}").status_code == 404
     assert client.get("/trakt/1").status_code == 404
+
+
+def test_backlog_dismiss_with_a_changed_preview_says_so_in_its_own_words(
+    tclient: TestClient,
+) -> None:
+    _seed(tclient)
+    acc = _pending(tclient)
+    now = datetime.now(UTC).isoformat()
+    tclient.app.state.repo.kv_set(f"trakt.backlog.{acc}", {"at": now, "items": []})
+    resp = tclient.post(f"/trakt/{acc}/backlog/dismiss", data={"at": "other"}, headers=HX)
+    assert resp.status_code == 200
+    assert "The preview changed. Prepare it again." in resp.text
+    assert "before sending" not in resp.text

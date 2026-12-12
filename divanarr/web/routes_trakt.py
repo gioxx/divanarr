@@ -485,7 +485,8 @@ def _not_pending(request: Request, account: TraktAccount) -> Response | None:
     if account.backlog_state == "pending":
         return None
     if is_htmx(request):
-        return Response(status_code=409)
+        # The page shows the real state of the backlog; a refresh tells the user.
+        return Response(status_code=200, headers={"HX-Refresh": "true"})
     return RedirectResponse(f"/trakt/{account.id}", status_code=303)
 
 
@@ -581,7 +582,7 @@ async def backlog_dismiss(
         return refused
     stored, stale = _stored_preview(request, account_id)
     if stored is not None and not stale and at != stored["at"]:
-        return _backlog_reply(request, account, ("trakt.backlog.changed", {}))
+        return _backlog_reply(request, account, ("trakt.backlog.dismiss_changed", {}))
     if stored is None or stale:
         try:
             items = [_item(c) for c in await request.app.state.trakt_syncer.preview_backlog(account_id)]

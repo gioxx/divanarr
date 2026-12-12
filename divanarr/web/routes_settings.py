@@ -25,6 +25,7 @@ from divanarr import i18n
 from divanarr.catalog import build_catalog
 from divanarr.db import SCHEMA_VERSION, Repo, connect, migrate
 from divanarr.people import MAX_NAME_LENGTH, PeopleService
+from divanarr.trakt.importer import ImportSummary, TraktImportError, import_old_backup
 from divanarr.web.deps import is_htmx, lang, rebuild_catalog, render, templates
 
 logger = logging.getLogger("divanarr.web")
@@ -34,7 +35,7 @@ DB_NAME = "divanarr.db"
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 CHUNK = 1024 * 1024
 MULTIPART_OVERHEAD = 64 * 1024
-RUN_ORDER = ("jellyfin", "plex", "tracearr", "tracearr-seasons")
+RUN_ORDER = ("jellyfin", "plex", "tracearr", "tracearr-seasons", "tracearr-plays")
 REQUIRED_TABLES = frozenset(
     {"accounts", "people", "person_accounts", "kv", "watch_facts", "seasons", "refresh_runs"}
 )
@@ -60,8 +61,32 @@ def human_size(size: int) -> str:
 templates.env.filters["human_size"] = human_size
 
 
+def _trakt_row(state) -> dict | None:
+    """What the Sources card shows about Trakt; None when it is not configured."""
+    store = getattr(state, "trakt_store", None)
+    if store is None:
+        return None
+    accounts = store.list_accounts()
+    last = None
+    for account in accounts:
+        runs = store.last_runs(account.id, 1)
+        if runs:
+            when = db_module._parse_utc(runs[0]["started_at"])
+            last = when if last is None or when > last else last
+    events = getattr(state, "tracearr_events", None)
+    return {
+        "accounts": len(accounts),
+        "last": last,
+        "listener": None if events is None else bool(events.connected),
+    }
+
+
 def _page(
-    request: Request, *, status_code: int = 200, error: str | None = None
+    request: Request,
+    *,
+    status_code: int = 200,
+    error: str | None = None,
+    imported: ImportSummary | None = None,
 ) -> HTMLResponse:
     state = request.app.state
     people = state.people.list()
@@ -83,6 +108,8 @@ def _page(
         ],
         poster_status=state.posters.status(),
         error=error,
+        imported=imported,
+        trakt=_trakt_row(state),
         notice=notice if notice in NOTICES else None,
     )
 
@@ -430,15 +457,62 @@ def _trakt_paused(state) -> contextlib.AbstractAsyncContextManager[None]:
     return syncer.paused() if syncer is not None else contextlib.nullcontext()
 
 
-@router.post("/settings/restore", response_model=None)
-async def restore(request: Request) -> Response:
-    state = request.app.state
-    data_dir: Path = state.settings.data_dir
+def _length_refused(request: Request) -> Response | None:
+    """The Content-Length rules every upload shares: required, and within the cap."""
     length = request.headers.get("content-length", "")
     if not (length.isascii() and length.isdigit()):
         return Response("Content-Length required", status_code=411)
     if int(length) > MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD:
         return _bad_request(request, "settings.error.too_large")
+    return None
+
+
+async def _read_all(file: UploadFile) -> bytes:
+    out = bytearray()
+    while chunk := await file.read(CHUNK):
+        out.extend(chunk)
+        if len(out) > MAX_UPLOAD_BYTES:
+            raise RestoreError("settings.error.too_large")
+    return bytes(out)
+
+
+@router.post("/settings/import/trakt", response_model=None)
+async def import_trakt(request: Request) -> Response:
+    state = request.app.state
+    if getattr(state, "trakt_store", None) is None:
+        return Response("Trakt is not configured", status_code=404)
+    if (refused := _length_refused(request)) is not None:
+        return refused
+    form = await request.form()
+    try:
+        file = form.get("file")
+        if not isinstance(file, UploadFile):
+            return _bad_request(request, "trakt.import.error.zip")
+        try:
+            payload = await _read_all(file)
+        except RestoreError as exc:
+            return _bad_request(request, exc.key)
+        jellyfin = next((s for s in getattr(state, "sources", []) if s.name == "jellyfin"), None)
+        try:
+            # Same order as a restore: no refresh or sync may interleave with the import.
+            async with state.refresher.paused(), state.trakt_syncer.paused():
+                summary = await import_old_backup(
+                    payload, state.trakt_store, state.repo, state.people, jellyfin,
+                    datetime.now(UTC),
+                )
+        except TraktImportError as exc:
+            return _bad_request(request, str(exc))
+    finally:
+        await form.close()
+    return _page(request, imported=summary)
+
+
+@router.post("/settings/restore", response_model=None)
+async def restore(request: Request) -> Response:
+    state = request.app.state
+    data_dir: Path = state.settings.data_dir
+    if (refused := _length_refused(request)) is not None:
+        return refused
     form = await request.form()
     try:
         file = form.get("file")

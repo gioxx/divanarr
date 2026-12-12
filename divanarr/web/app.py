@@ -83,6 +83,7 @@ def create_app(
         state.repo = repo
         state.people = people
         state.tasks = set()
+        state.sources = active_sources
         state.trakt_client = None
         state.trakt_store = None
         state.trakt_keeper = None
