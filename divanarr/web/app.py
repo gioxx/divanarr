@@ -68,7 +68,8 @@ def create_app(
                 except Exception:
                     logger.exception("closing source %s failed", source.name)
             await state.posters.aclose()
-            state.conn.close()
+            with state.repo.lock:
+                state.conn.close()
 
     app = FastAPI(title="Divanarr", version=__version__, lifespan=lifespan)
     app.add_middleware(SameOriginMiddleware)
