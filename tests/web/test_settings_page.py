@@ -186,6 +186,28 @@ def test_restore_roundtrip(seeded: TestClient) -> None:
     assert not list(seeded.app.state.settings.data_dir.glob("*.tmp"))
 
 
+def test_restore_v2_backup_has_empty_library(seeded: TestClient, tmp_path: Path) -> None:
+    from divanarr import db as db_module
+
+    v2 = tmp_path / "v2.db"
+    conn = sqlite3.connect(v2)
+    conn.executescript(
+        f"BEGIN;\n{db_module._MIGRATION_1}\n{db_module._MIGRATION_2}\n"
+        "PRAGMA user_version = 2;\nCOMMIT;"
+    )
+    conn.execute("INSERT INTO people (name) VALUES ('erin')")
+    conn.commit()
+    conn.close()
+    response = _restore(seeded, _zip_with({"divanarr.db": v2.read_bytes()}))
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/settings")
+    state = seeded.app.state
+    assert "erin" in {p.name for p in state.people.list()}
+    assert state.conn.execute("PRAGMA user_version").fetchone()[0] == db_module.SCHEMA_VERSION
+    assert state.repo.library_sources() == {}
+    assert not list(state.settings.data_dir.glob("*.tmp"))
+
+
 def test_restore_accepts_v1_backup(seeded: TestClient, tmp_path: Path) -> None:
     from divanarr import db as db_module
 
@@ -200,7 +222,7 @@ def test_restore_accepts_v1_backup(seeded: TestClient, tmp_path: Path) -> None:
     assert response.headers["location"].startswith("/settings")
     state = seeded.app.state
     assert "dave" in {p.name for p in state.people.list()}
-    assert state.conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert state.conn.execute("PRAGMA user_version").fetchone()[0] == 3
     assert state.conn.execute("SELECT COUNT(*) FROM trakt_accounts").fetchone()[0] == 0
     assert not list(state.settings.data_dir.glob("*.tmp"))
 
@@ -538,7 +560,7 @@ def test_upgrade_database_migrates_v1_staged_file(tmp_path: Path) -> None:
     staged = _v1_file(tmp_path / "staged.db")
     routes_settings._upgrade_database(staged)
     conn = sqlite3.connect(staged)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
     assert conn.execute("SELECT COUNT(*) FROM trakt_accounts").fetchone()[0] == 0
     conn.close()
     routes_settings._validate_database(staged)

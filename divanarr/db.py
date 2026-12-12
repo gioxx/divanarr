@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
+from divanarr.library import LibraryItem
 from divanarr.models import ExternalIds, Play, SeasonInfo, SourceAccount, WatchFact
 
 _MIGRATION_1 = """
@@ -130,7 +131,23 @@ CREATE TABLE tracearr_plays (
 );
 """
 
-_MIGRATIONS: list[str] = [_MIGRATION_1, _MIGRATION_2]
+_MIGRATION_3 = """
+CREATE TABLE library_items (
+    source TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    ids TEXT NOT NULL,
+    season INTEGER,
+    episode INTEGER
+);
+CREATE INDEX idx_library_items_source ON library_items (source);
+CREATE TABLE library_sources (
+    source TEXT PRIMARY KEY,
+    refreshed_at TEXT NOT NULL,
+    items INTEGER NOT NULL
+);
+"""
+
+_MIGRATIONS: list[str] = [_MIGRATION_1, _MIGRATION_2, _MIGRATION_3]
 SCHEMA_VERSION = len(_MIGRATIONS)
 
 
@@ -297,6 +314,46 @@ class Repo:
             )
             for r in rows
         ]
+
+    def replace_library(self, source: str, items: list[LibraryItem], at: datetime) -> None:
+        rows = [(source, i.kind, i.ids.to_json(), i.season, i.episode) for i in items]
+        with self.transaction():
+            self._conn.execute("DELETE FROM library_items WHERE source = ?", (source,))
+            self._conn.executemany(
+                """
+                INSERT INTO library_items (source, kind, ids, season, episode)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+            self._conn.execute(
+                """
+                INSERT INTO library_sources (source, refreshed_at, items) VALUES (?, ?, ?)
+                ON CONFLICT(source) DO UPDATE SET
+                    refreshed_at = excluded.refreshed_at, items = excluded.items
+                """,
+                (source, utc_iso(at), len(items)),
+            )
+
+    @_locked
+    def library_items(self) -> list[LibraryItem]:
+        rows = self._conn.execute("SELECT * FROM library_items ORDER BY rowid").fetchall()
+        return [
+            LibraryItem(
+                kind=r["kind"],
+                ids=ExternalIds.from_json(r["ids"]),
+                season=r["season"],
+                episode=r["episode"],
+            )
+            for r in rows
+        ]
+
+    @_locked
+    def library_sources(self) -> dict[str, tuple[datetime, int]]:
+        rows = self._conn.execute(
+            "SELECT source, refreshed_at, items FROM library_sources"
+        ).fetchall()
+        return {r["source"]: (parse_utc(r["refreshed_at"]), r["items"]) for r in rows}
 
     def replace_seasons(self, source: str, seasons: list[SeasonInfo]) -> None:
         rows = [

@@ -55,7 +55,7 @@ def _fact(account_id: str, title: str, watched_at: datetime | None = NOW) -> Wat
 def test_migrate_is_idempotent(conn):
     migrate(conn)
     migrate(conn)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def test_connect_sets_pragmas(tmp_path: Path):
@@ -222,7 +222,7 @@ TRAKT_TABLES = {
 def test_migration_2_creates_trakt_tables(conn):
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert TRAKT_TABLES <= names
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def test_migration_2_on_v1_db_keeps_data(tmp_path: Path):
@@ -232,7 +232,7 @@ def test_migration_2_on_v1_db_keeps_data(tmp_path: Path):
     c.execute("INSERT INTO people (name) VALUES ('alice')")
     c.commit()
     migrate(c)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 3
     assert c.execute("SELECT username FROM accounts").fetchone()[0] == "alice"
     assert c.execute("SELECT name FROM people").fetchone()[0] == "alice"
     names = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
