@@ -3,6 +3,8 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from divanarr.models import ExternalIds, Play, WatchFact
 from divanarr.sources.tracearr import ACCOUNT_PREFIX
 from divanarr.trakt import planner
@@ -88,7 +90,16 @@ def play(play_id, kind="movie", ids=None, stopped=None, watched=True, season=Non
     )
 
 
-def ledger(entry_id, counts, sent_at, tokens=("movie|tmdb:1",), kind="movie", season=None, ep=None):
+def ledger(
+    entry_id,
+    counts,
+    sent_at,
+    tokens=("movie|tmdb:1",),
+    kind="movie",
+    season=None,
+    ep=None,
+    origin="sync",
+):
     return SentEntry(
         id=entry_id,
         kind=kind,
@@ -97,7 +108,7 @@ def ledger(entry_id, counts, sent_at, tokens=("movie|tmdb:1",), kind="movie", se
         episode=ep,
         watched_at=sent_at,
         counts=dict(counts),
-        origin="sync",
+        origin=origin,
         sent_at=sent_at,
     )
 
@@ -166,6 +177,21 @@ def test_no_ids_skipped():
     assert result.send == []
     assert sorted(result.skipped) == [("Nomad", "no_ids"), ("Show S03E04", "no_ids")]
 
+    # Deduplicated per observation key, not per display name: the same
+    # id-less movie on two servers is one skip, while an id-less remake that
+    # shares its name with a planned title is still listed.
+    remake = WatchFact(**{**movie("plex:alice", ids=ExternalIds(), watched_at=D).__dict__, "year": 1999})
+    result = plan(
+        [
+            movie("jellyfin:alice", title="Nomad", ids=ExternalIds(), watched_at=D),
+            movie("plex:alice", title="Nomad", ids=ExternalIds(), watched_at=D),
+            movie("jellyfin:alice", watched_at=D),
+            remake,
+        ]
+    )
+    assert [c.title for c in result.send] == ["Arrival"]
+    assert sorted(result.skipped) == [("Arrival", "no_ids"), ("Nomad", "no_ids")]
+
 
 def test_first_send_uses_oldest_date_and_tracearr_stopped_at_precedence():
     jelly = D
@@ -175,7 +201,7 @@ def test_first_send_uses_oldest_date_and_tracearr_stopped_at_precedence():
     )
     [cand] = result.send
     assert cand.watched_at == plex_date
-    assert cand.counts == {"jellyfin": 2, "plex": 1, "_last": "plex"}
+    assert cand.counts == {"jellyfin": 2, "plex": 1, "_view": "plex"}
     assert cand.ledger_id is None
     assert cand.ids == ExternalIds(tmdb=1)
     assert result.count_updates == []
@@ -195,7 +221,7 @@ def test_first_send_uses_oldest_date_and_tracearr_stopped_at_precedence():
     )
     [cand] = result.send
     assert cand.watched_at == stopped
-    assert cand.counts == {"jellyfin": 1, "plex": 1, "tracearr": 2, "_last": "tracearr"}
+    assert cand.counts == {"jellyfin": 1, "plex": 1, "tracearr": 2, "_view": "tracearr"}
 
     # Plays of accounts that are not sources are ignored entirely.
     foreign = play("p9", stopped=stopped)
@@ -204,8 +230,20 @@ def test_first_send_uses_oldest_date_and_tracearr_stopped_at_precedence():
     assert result.send[0].watched_at == D
     assert "tracearr" not in result.send[0].counts
 
-    result = plan([movie("jellyfin:alice", watched_at=None)])
-    assert result.send[0].watched_at == NOW
+
+
+def test_undated_first_send_is_before_baseline_in_auto_and_now_in_backlog():
+    undated = movie("jellyfin:alice", watched_at=None)
+    auto = plan([undated])
+    assert auto.send == []
+    assert auto.skipped == [("Arrival", "before_baseline")]
+    [held] = auto.hold
+    assert (held.watched_at, held.ledger_id) == (NOW, None)
+
+    backlog = plan([undated], mode="backlog")
+    [cand] = backlog.send
+    assert (cand.watched_at, cand.ledger_id) == (NOW, None)
+    assert backlog.hold == []
 
 
 def test_before_baseline_skipped_in_auto_returned_in_backlog():
@@ -223,17 +261,19 @@ def test_before_baseline_skipped_in_auto_returned_in_backlog():
 
 
 def test_mirror_increase_within_window_is_not_a_rewatch():
-    entry = ledger(7, {"jellyfin": 1, "_last": "jellyfin"}, NOW - timedelta(hours=2))
+    entry = ledger(7, {"jellyfin": 1, "_view": "jellyfin"}, NOW - timedelta(hours=2))
     result = plan(
         [movie("jellyfin:alice", watched_at=D), movie("plex:alice", watched_at=NOW - timedelta(hours=1))],
         sent=[entry],
     )
     assert result.send == []
-    assert result.count_updates == [(7, {"jellyfin": 1, "plex": 1, "_last": "plex"})]
+    assert result.count_updates == [(7, {"jellyfin": 1, "plex": 1, "_view": "jellyfin,plex"})]
     assert result.skipped == []
 
     # Once recorded, a later refresh with the same counts does nothing.
-    recorded = ledger(7, {"jellyfin": 1, "plex": 1, "_last": "plex"}, NOW - timedelta(hours=2))
+    recorded = ledger(
+        7, {"jellyfin": 1, "plex": 1, "_view": "jellyfin,plex"}, NOW - timedelta(hours=2)
+    )
     again = plan(
         [movie("jellyfin:alice", watched_at=D), movie("plex:alice", watched_at=NOW - timedelta(hours=1))],
         sent=[recorded],
@@ -242,19 +282,19 @@ def test_mirror_increase_within_window_is_not_a_rewatch():
 
 
 def test_same_family_increase_is_a_rewatch():
-    entry = ledger(7, {"jellyfin": 1, "_last": "jellyfin"}, NOW - timedelta(hours=2))
+    entry = ledger(7, {"jellyfin": 1, "_view": "jellyfin"}, NOW - timedelta(hours=2))
     newest = NOW - timedelta(hours=1)
     result = plan([movie("jellyfin:alice", watched_at=newest, count=2)], sent=[entry])
     [cand] = result.send
     assert cand.ledger_id == 7
     assert cand.watched_at == newest
-    assert cand.counts == {"jellyfin": 2, "_last": "jellyfin"}
-    assert result.count_updates == [(7, {"jellyfin": 2, "_last": "jellyfin"})]
+    assert cand.counts == {"jellyfin": 2, "_view": "jellyfin"}
+    assert result.count_updates == [(7, {"jellyfin": 2, "_view": "jellyfin"})]
 
     # Episodes: a new watched Tracearr play is a rewatch dated by its stopped_at.
     ep_entry = ledger(
         9,
-        {"tracearr": 1, "_last": "tracearr"},
+        {"tracearr": 1, "_view": "tracearr"},
         NOW - timedelta(hours=3),
         tokens=("show|tvdb:100",),
         kind="episode",
@@ -275,11 +315,11 @@ def test_same_family_increase_is_a_rewatch():
     )
     [cand] = result.send
     assert (cand.ledger_id, cand.watched_at) == (9, second)
-    assert result.count_updates == [(9, {"tracearr": 2, "_last": "tracearr"})]
+    assert result.count_updates == [(9, {"tracearr": 2, "_view": "tracearr"})]
 
 
 def test_mirror_after_window_is_a_rewatch():
-    entry = ledger(7, {"jellyfin": 1, "_last": "jellyfin"}, NOW - timedelta(hours=30))
+    entry = ledger(7, {"jellyfin": 1, "_view": "jellyfin"}, NOW - timedelta(hours=30))
     plex_date = NOW - timedelta(hours=1)
     result = plan(
         [movie("jellyfin:alice", watched_at=D), movie("plex:alice", watched_at=plex_date)],
@@ -287,43 +327,157 @@ def test_mirror_after_window_is_a_rewatch():
     )
     [cand] = result.send
     assert (cand.ledger_id, cand.watched_at) == (7, plex_date)
-    assert result.count_updates == [(7, {"jellyfin": 1, "plex": 1, "_last": "plex"})]
+    assert result.count_updates == [(7, {"jellyfin": 1, "plex": 1, "_view": "plex"})]
 
 
 def test_two_family_increase_counts_once():
-    entry = ledger(7, {"jellyfin": 1, "plex": 1, "_last": "plex"}, NOW - timedelta(days=5))
+    entry = ledger(7, {"jellyfin": 1, "plex": 1, "_view": "jellyfin,plex"}, NOW - timedelta(days=5))
+    # Jellyfin is the real watch; Plex got the mirror copy, dated later.
     j_date, p_date = NOW - timedelta(hours=3), NOW - timedelta(hours=2)
     result = plan(
         [movie("jellyfin:alice", watched_at=j_date, count=2), movie("plex:alice", watched_at=p_date, count=2)],
         sent=[entry],
     )
     assert len(result.send) == 1
-    assert result.send[0].watched_at == p_date
+    assert result.send[0].watched_at == j_date
     assert len(result.count_updates) == 1
     entry_id, counts = result.count_updates[0]
     assert entry_id == 7
     assert {k: v for k, v in counts.items() if not k.startswith("_")} == {"jellyfin": 2, "plex": 2}
 
-    # Max delta, not the sum: jellyfin +2 and plex +1 give two sends.
+    assert counts["_view"] == "jellyfin"
+
+    # Max delta, not the sum, capped by the distinct dates of the grown family:
+    # jellyfin +2 and plex +1 with one Jellyfin date give a single send.
     result = plan(
         [movie("jellyfin:alice", watched_at=j_date, count=3), movie("plex:alice", watched_at=p_date, count=2)],
         sent=[entry],
     )
-    assert len(result.send) == 2
+    assert [c.watched_at for c in result.send] == [j_date]
+
+
+def test_rewatch_sends_capped_by_distinct_dates():
+    entry = ledger(7, {"tracearr": 1, "_view": "tracearr"}, NOW - timedelta(days=5))
+    d1, d2, d3 = NOW - timedelta(days=9), NOW - timedelta(days=2), NOW - timedelta(days=1)
+    result = plan(plays=[play("a", stopped=d1), play("b", stopped=d2), play("c", stopped=d3)], sent=[entry])
+    assert sorted(c.watched_at for c in result.send) == [d2, d3]
+    assert {c.ledger_id for c in result.send} == {7}
+    # Three plays sharing one stopped_at are one distinct date: one send.
+    result = plan(plays=[play("a", stopped=d3), play("b", stopped=d3), play("c", stopped=d3)], sent=[entry])
+    assert [c.watched_at for c in result.send] == [d3]
+
+
+def test_pre_baseline_title_held_then_rewatch_sent():
+    old_date = BASELINE - timedelta(days=10)
+    run1 = plan([movie("jellyfin:alice", watched_at=old_date)])
+    assert run1.send == []
+    assert run1.skipped == [("Arrival", "before_baseline")]
+    [held] = run1.hold
+    assert held.ledger_id is None
+    assert held.watched_at == old_date
+    assert held.counts == {"jellyfin": 1, "_view": "jellyfin"}
+    assert held.tokens == frozenset({"movie|tmdb:1"})
+
+    # Task 6 records the hold as a baseline ledger row, without any POST.
+    baseline_row = ledger(
+        5, held.counts, NOW - timedelta(days=3), tokens=held.tokens, origin="baseline"
+    )
+    rewatched = NOW - timedelta(hours=1)
+    run2 = plan([movie("jellyfin:alice", watched_at=rewatched, count=2)], sent=[baseline_row])
+    [cand] = run2.send
+    assert (cand.ledger_id, cand.watched_at) == (5, rewatched)
+    assert run2.hold == []
+    assert run2.skipped == []
+    assert run2.count_updates == [(5, {"jellyfin": 2, "_view": "jellyfin"})]
+
+    # Nothing grew: a held title stays quiet.
+    quiet = plan([movie("jellyfin:alice", watched_at=old_date)], sent=[baseline_row])
+    assert (quiet.send, quiet.hold, quiet.count_updates, quiet.skipped) == ([], [], [], [])
+
+
+def test_backlog_returns_baseline_entries():
+    old_date = BASELINE - timedelta(days=10)
+    stopped = BASELINE - timedelta(days=4)
+    baseline_row = ledger(5, {"jellyfin": 1, "_view": "jellyfin"}, NOW - timedelta(days=3), origin="baseline")
+    excluded = ledger(
+        6,
+        {"jellyfin": 1, "_excluded": 1, "_view": "jellyfin"},
+        NOW - timedelta(days=3),
+        tokens=("movie|tmdb:2",),
+        origin="baseline",
+    )
+    synced = ledger(8, {"jellyfin": 1, "_view": "jellyfin"}, NOW - timedelta(days=3), tokens=("movie|tmdb:3",))
+    facts = [
+        movie("jellyfin:alice", watched_at=old_date),
+        movie("jellyfin:alice", title="Skipped", ids=ExternalIds(tmdb=2), watched_at=old_date),
+        movie("jellyfin:alice", title="Synced", ids=ExternalIds(tmdb=3), watched_at=old_date),
+        movie("jellyfin:alice", title="Fresh", ids=ExternalIds(tmdb=4), watched_at=old_date),
+    ]
+    result = plan(facts, plays=[play("p", stopped=stopped)], sent=[baseline_row, excluded, synced], mode="backlog")
+    by_title = {c.title: c for c in result.send}
+    assert set(by_title) == {"Arrival", "Fresh"}
+    assert (by_title["Arrival"].ledger_id, by_title["Arrival"].watched_at) == (5, stopped)
+    assert (by_title["Fresh"].ledger_id, by_title["Fresh"].watched_at) == (None, old_date)
+    assert result.count_updates == []
+    assert result.hold == []
+
+    # A baseline entry with no current observations dates at now.
+    no_obs = plan([movie("jellyfin:alice", ids=ExternalIds(tmdb=1), watched_at=None)], sent=[baseline_row], mode="backlog")
+    assert [(c.ledger_id, c.watched_at) for c in no_obs.send] == [(5, NOW)]
+
+
+def test_same_day_rewatch_after_mirror_is_sent():
+    sent_at = NOW - timedelta(hours=3)
+    entry = ledger(7, {"jellyfin": 1, "_view": "jellyfin"}, sent_at)
+    mirror = plan(
+        [movie("jellyfin:alice", watched_at=D), movie("plex:alice", watched_at=NOW - timedelta(hours=2))],
+        sent=[entry],
+    )
+    assert mirror.send == []
+    [(entry_id, counts)] = mirror.count_updates
+    assert counts == {"jellyfin": 1, "plex": 1, "_view": "jellyfin,plex"}
+
+    absorbed = ledger(7, counts, sent_at)
+    again = NOW - timedelta(minutes=30)
+    result = plan(
+        [movie("jellyfin:alice", watched_at=again, count=2), movie("plex:alice", watched_at=NOW - timedelta(hours=2))],
+        sent=[absorbed],
+    )
+    [cand] = result.send
+    assert (cand.ledger_id, cand.watched_at) == (7, again)
+    assert result.count_updates == [(7, {"jellyfin": 2, "plex": 1, "_view": "jellyfin"})]
+
+
+def test_blocked_title_with_entry_absorbs_counts():
+    entry = ledger(7, {"jellyfin": 1, "_view": "jellyfin"}, NOW - timedelta(days=5))
+    rules = {("movie", "movie|tmdb:1"): False}
+    result = plan([movie("jellyfin:alice", watched_at=D, count=2)], rules=rules, sent=[entry])
+    assert result.send == []
+    assert result.skipped == [("Arrival", "rule")]
+    assert result.count_updates == [(7, {"jellyfin": 2, "_view": "jellyfin"})]
+
+    no_entry = plan([movie("jellyfin:alice", watched_at=D, count=2)], rules=rules)
+    assert (no_entry.send, no_entry.count_updates, no_entry.hold) == ([], [], [])
+
+
+def test_entry_without_id_is_an_error():
+    entry = ledger(None, {"jellyfin": 1, "_view": "jellyfin"}, NOW - timedelta(days=5))
+    with pytest.raises(AssertionError):
+        plan([movie("jellyfin:alice", watched_at=D, count=2)], sent=[entry])
 
 
 def test_most_recent_ledger_entry_is_used():
-    old = ledger(3, {"jellyfin": 5, "_last": "jellyfin"}, NOW - timedelta(days=40))
-    new = ledger(4, {"jellyfin": 1, "_last": "jellyfin"}, NOW - timedelta(days=2))
+    old = ledger(3, {"jellyfin": 5, "_view": "jellyfin"}, NOW - timedelta(days=40))
+    new = ledger(4, {"jellyfin": 1, "_view": "jellyfin"}, NOW - timedelta(days=2))
     result = plan([movie("jellyfin:alice", watched_at=D, count=2)], sent=[old, new])
     assert [c.ledger_id for c in result.send] == [4]
 
 
 def test_excluded_entry_never_sends_but_counts_update():
-    entry = ledger(7, {"jellyfin": 1, "_excluded": 1, "_last": "jellyfin"}, NOW - timedelta(days=5))
+    entry = ledger(7, {"jellyfin": 1, "_excluded": 1, "_view": "jellyfin"}, NOW - timedelta(days=5))
     result = plan([movie("jellyfin:alice", watched_at=D, count=3)], sent=[entry])
     assert result.send == []
-    assert result.count_updates == [(7, {"jellyfin": 3, "_excluded": 1, "_last": "jellyfin"})]
+    assert result.count_updates == [(7, {"jellyfin": 3, "_excluded": 1, "_view": "jellyfin"})]
 
 
 def test_payload_shapes_movies_and_shows():

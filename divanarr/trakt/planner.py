@@ -27,7 +27,7 @@ if TYPE_CHECKING:  # the store module does I/O; only its types are needed here
 # here without pulling in httpx. A test keeps the two in step.
 TRACEARR_PREFIX = "tracearr:"
 TRACEARR = "tracearr"
-LAST = "_last"
+VIEW = "_view"  # comma-joined, sorted families counted for the current view
 EXCLUDED = "_excluded"
 
 
@@ -41,15 +41,17 @@ class Candidate:
     season: int | None
     episode: int | None
     watched_at: datetime
-    counts: dict[str, int]
+    counts: dict[str, int | str]
     ledger_id: int | None
 
 
 @dataclass
 class Plan:
     send: list[Candidate] = field(default_factory=list)
-    count_updates: list[tuple[int, dict[str, int]]] = field(default_factory=list)
+    count_updates: list[tuple[int, dict[str, int | str]]] = field(default_factory=list)
     skipped: list[tuple[str, str]] = field(default_factory=list)
+    # Pre-baseline titles with no ledger entry: recorded as baseline rows, never POSTed.
+    hold: list[Candidate] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,7 @@ class _Obs:
     kind: MediaKind
     ids: ExternalIds
     title: str
+    year: int | None
     show_title: str | None
     season: int | None
     episode: int | None
@@ -73,7 +76,13 @@ def _namespace(kind: MediaKind) -> Literal["movie", "show"]:
     return "movie" if kind == "movie" else "show"
 
 
-def _display(kind: MediaKind, title: str, show_title: str | None, season, episode) -> str:
+def _display(
+    kind: MediaKind,
+    title: str,
+    show_title: str | None,
+    season: int | None,
+    episode: int | None,
+) -> str:
     if kind == "movie":
         return title
     name = show_title or title
@@ -97,6 +106,7 @@ def _observations(
                 kind=f.kind,
                 ids=f.ids,
                 title=f.title,
+                year=f.year,
                 show_title=f.show_title,
                 season=f.season,
                 episode=f.episode,
@@ -117,6 +127,7 @@ def _observations(
                 kind=p.kind,
                 ids=p.ids,
                 title=p.title,
+                year=p.year,
                 show_title=p.show_title,
                 season=p.season,
                 episode=p.episode,
@@ -177,20 +188,29 @@ def _send_allowed(
 
 
 def _first_send_date(
-    group: list[_Obs], counts: dict[str, int], now: datetime
-) -> tuple[datetime, str]:
+    group: list[_Obs], counts: dict[str, int]
+) -> tuple[datetime | None, str]:
+    """Oldest date of the title, with Tracearr stopped_at taking precedence.
+
+    Returns the date (None when the title has no date at all) and its family.
+    """
     stopped = [o.date for o in group if o.is_play and o.date is not None]
     if stopped:
         return min(stopped), TRACEARR
     dated = [o for o in group if not o.is_play and o.date is not None]
     if dated:
         oldest = min(dated, key=lambda o: (o.date, o.family))
-        return oldest.date, oldest.family  # type: ignore[return-value]
-    family = min(counts, key=lambda f: (-counts[f], f))
-    return now, family
+        return oldest.date, oldest.family
+    return None, min(counts, key=lambda f: (-counts[f], f))
 
 
-def _match(entries: list[SentEntry], kind: MediaKind, tokens, season, episode):
+def _match(
+    entries: list[SentEntry],
+    kind: MediaKind,
+    tokens: frozenset[str],
+    season: int | None,
+    episode: int | None,
+) -> SentEntry | None:
     matches = [
         e
         for e in entries
@@ -199,6 +219,44 @@ def _match(entries: list[SentEntry], kind: MediaKind, tokens, season, episode):
         and (kind == "movie" or (e.season == season and e.episode == episode))
     ]
     return max(matches, key=lambda e: e.sent_at) if matches else None
+
+
+def _view(counts: dict[str, int | str]) -> set[str]:
+    raw = counts.get(VIEW)
+    return {f for f in raw.split(",") if f} if isinstance(raw, str) else set()
+
+
+def _join(families: set[str]) -> str:
+    return ",".join(sorted(families))
+
+
+def _grown(old: dict[str, int | str], counts: dict[str, int]) -> dict[str, int]:
+    """Positive per-family deltas; metadata keys (`_...`) are ignored."""
+    deltas = {f: n - int(old.get(f, 0)) for f, n in counts.items()}
+    return {f: d for f, d in deltas.items() if d > 0}
+
+
+def _merged_counts(old: dict[str, int | str], counts: dict[str, int]) -> dict[str, int | str]:
+    """Ledger counts never go down: per family, the max of old and current."""
+    merged: dict[str, int | str] = dict(old)
+    for f, n in counts.items():
+        merged[f] = max(int(old.get(f, 0)), n)
+    return merged
+
+
+def _grown_family(group: list[_Obs], grown: dict[str, int]) -> str:
+    """The family that grew for real.
+
+    Tracearr first (it records the actual play). Otherwise the family whose
+    newest date is the oldest: a mirror copy is dated later than the real watch.
+    """
+
+    def rank(f: str) -> tuple:
+        dates = _family_dates(group, f)
+        newest = dates[0].timestamp() if dates else float("inf")
+        return (not (f == TRACEARR and dates), newest, f)
+
+    return min(grown, key=rank)
 
 
 def plan_account(
@@ -221,12 +279,16 @@ def plan_account(
         index.freeze()
 
     groups: dict[tuple[str, str], list[_Obs]] = defaultdict(list)
-    no_ids: set[str] = set()
+    no_ids: dict[tuple, str] = {}
     for o in observations:
         ns = _namespace(o.kind)
         tid = indexes[ns].title_id(o.ids, ns)
         if tid is None:
-            no_ids.add(_display(o.kind, o.title, o.show_title, o.season, o.episode))
+            if o.kind == "movie":
+                key: tuple = (o.kind, o.title, o.year)
+            else:
+                key = (o.kind, o.show_title or o.title, o.season, o.episode)
+            no_ids[key] = _display(o.kind, o.title, o.show_title, o.season, o.episode)
             continue
         if o.kind == "movie":
             groups[(o.kind, tid)].append(o)
@@ -234,24 +296,22 @@ def plan_account(
             groups[(o.kind, episode_key(tid, o.season, o.episode))].append(o)
 
     plan = Plan()
-    named: set[str] = set()
     for (kind, _key), group in sorted(groups.items()):
-        ns = _namespace(kind)  # type: ignore[arg-type]
+        ns = _namespace(kind)
         head = min(group, key=lambda o: (o.is_play, o.account))
         title = head.title
         show_title = next((o.show_title for o in group if o.show_title), None)
         season, episode = head.season, head.episode
         name = _display(head.kind, title, show_title, season, episode)
-        named.add(name)
         tokens = frozenset(t for o in group for t in o.ids.tokens(ns))
-
-        if not _send_allowed(head.kind, tokens, rules):
-            plan.skipped.append((name, "rule"))
-            continue
-
         counts = _family_counts(group)
+        entry = _match(sent, head.kind, tokens, season, episode)
+        if entry is not None:
+            assert entry.id is not None, "ledger entries always carry an id"
 
-        def candidate(when: datetime, cand_counts: dict, ledger_id: int | None) -> Candidate:
+        def candidate(
+            when: datetime, cand_counts: dict[str, int | str], ledger_id: int | None
+        ) -> Candidate:
             return Candidate(
                 kind=head.kind,
                 title=title,
@@ -265,58 +325,68 @@ def plan_account(
                 ledger_id=ledger_id,
             )
 
-        entry = _match(sent, head.kind, tokens, season, episode)
+        if not _send_allowed(head.kind, tokens, rules):
+            plan.skipped.append((name, "rule"))
+            if entry is not None and mode == "auto":
+                # Absorbed silently, so it is never sent later as a rewatch.
+                grown = _grown(entry.counts, counts)
+                if grown:
+                    absorbed = _merged_counts(entry.counts, counts)
+                    absorbed[VIEW] = _grown_family(group, grown)
+                    plan.count_updates.append((entry.id, absorbed))
+            continue
+
         if entry is None:
-            when, last = _first_send_date(group, counts, now)
-            first = candidate(when, {**counts, LAST: last}, None)
-            before = when < account.baseline_at
+            when, family = _first_send_date(group, counts)
+            first = candidate(when or now, {**counts, VIEW: family}, None)
+            before = when is None or when < account.baseline_at
             if mode == "backlog":
                 if before:
                     plan.send.append(first)
             elif before:
                 plan.skipped.append((name, "before_baseline"))
+                plan.hold.append(first)
             else:
                 plan.send.append(first)
             continue
 
         if mode == "backlog":
+            if entry.origin == "baseline" and EXCLUDED not in entry.counts:
+                when, family = _first_send_date(group, counts)
+                backlog_counts = _merged_counts(entry.counts, counts)
+                backlog_counts[VIEW] = family
+                plan.send.append(candidate(when or now, backlog_counts, entry.id))
             continue
 
         old = entry.counts
-        grown = {
-            f: n - int(old.get(f, 0)) for f, n in counts.items() if n - int(old.get(f, 0)) > 0
-        }
+        grown = _grown(old, counts)
         if not grown:
             continue
-
-        def rank(f: str) -> tuple:
-            dates = _family_dates(group, f)
-            newest = dates[0].timestamp() if dates else float("-inf")
-            return (f != TRACEARR or not dates, -grown[f], -newest, f)
-
-        primary = min(grown, key=rank)
-        new_counts: dict = dict(old)
-        for f, n in counts.items():
-            new_counts[f] = max(int(old.get(f, 0)), n)
-        new_counts[LAST] = primary
-        if entry.id is None:  # ledger rows always carry an id; never guess one
-            continue
-        plan.count_updates.append((entry.id, new_counts))
+        new_counts = _merged_counts(old, counts)
+        primary = _grown_family(group, grown)
 
         if EXCLUDED in old:
+            new_counts[VIEW] = primary
+            plan.count_updates.append((entry.id, new_counts))
             continue
-        last = old.get(LAST)
-        if all(f != last for f in grown) and now - entry.sent_at <= mirror_window:
-            continue  # a mirror of the last update: counts recorded, nothing sent
 
-        dates = _family_dates(group, primary) or sorted(
-            (o.date for o in group if o.date is not None), reverse=True
-        )
-        for i in range(max(grown.values())):
-            when = dates[i] if i < len(dates) else (dates[0] if dates else now)
+        view = _view(old)
+        if all(f not in view for f in grown) and now - entry.sent_at <= mirror_window:
+            # A mirror of the view already counted: record it, send nothing.
+            new_counts[VIEW] = _join(view | set(grown))
+            plan.count_updates.append((entry.id, new_counts))
+            continue
+
+        new_counts[VIEW] = primary
+        plan.count_updates.append((entry.id, new_counts))
+        dates = sorted(set(_family_dates(group, primary)), reverse=True)
+        sends = min(max(grown.values()), max(1, len(dates)))
+        if not dates:
+            dates = [max((o.date for o in group if o.date is not None), default=now)]
+        for when in dates[:sends]:
             plan.send.append(candidate(when, new_counts, entry.id))
 
-    plan.skipped.extend((n, "no_ids") for n in sorted(no_ids - named))
+    plan.skipped.extend((n, "no_ids") for _, n in sorted(no_ids.items(), key=lambda kv: kv[1]))
     plan.send.sort(key=lambda c: (c.watched_at, c.title))
     return plan
 
