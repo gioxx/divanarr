@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from divanarr.db import Repo
+from divanarr.keys import TitleIndex
+from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
+from divanarr.people import PeopleService
+from divanarr.sources import Source
+
+logger = logging.getLogger("divanarr.refresh")
+
+ERROR_MAX_LENGTH = 500
+FALLBACK_RUN_NAME = "tracearr-seasons"
+
+
+@dataclass
+class RefreshReport:
+    started_at: datetime
+    finished_at: datetime
+    per_source: dict[str, tuple[bool, str | None, int]]
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Refresher:
+    def __init__(
+        self,
+        repo: Repo,
+        people: PeopleService,
+        sources: list[Source],
+        on_done: Callable[[], None],
+    ) -> None:
+        self._repo = repo
+        self._people = people
+        self._sources = sources
+        self._on_done = on_done
+        self._lock = asyncio.Lock()
+        self._last_report: RefreshReport | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._lock.locked()
+
+    async def run(self) -> RefreshReport:
+        if self._lock.locked():
+            async with self._lock:
+                if self._last_report is not None:
+                    return self._last_report
+        async with self._lock:
+            report = await self._run_once()
+            self._last_report = report
+            return report
+
+    async def loop(self, minutes: int) -> None:
+        while True:
+            try:
+                await self.run()
+            except Exception:
+                logger.exception("refresh run failed")
+            await asyncio.sleep(minutes * 60)
+
+    async def _run_once(self) -> RefreshReport:
+        started = _now()
+        for source in self._sources:
+            reset = getattr(source, "reset_cache", None)
+            if reset is not None:
+                reset()
+        per_source: dict[str, tuple[bool, str | None, int]] = {}
+        accounts_ok: dict[str, list[SourceAccount]] = {}
+        for source in self._sources:
+            accounts = await self._refresh_source(source, per_source)
+            if accounts is not None:
+                accounts_ok[source.name] = accounts
+        self._people.sync_new_accounts()
+        for source in self._sources:
+            if hasattr(source, "watched_shows") and source.name in accounts_ok:
+                await self._tracearr_fallback(source, accounts_ok[source.name])
+        try:
+            self._on_done()
+        except Exception:
+            logger.exception("on_done callback failed")
+        return RefreshReport(started, _now(), per_source)
+
+    async def _refresh_source(
+        self,
+        source: Source,
+        per_source: dict[str, tuple[bool, str | None, int]],
+    ) -> list[SourceAccount] | None:
+        started = _now()
+        try:
+            accounts = await source.accounts()
+            facts: dict[str, list[WatchFact]] = {}
+            for account in accounts:
+                facts[account.id] = await source.watched(account)
+            seasons = await source.seasons()
+        except Exception as exc:
+            logger.exception("source %s failed", source.name)
+            error = str(exc)[:ERROR_MAX_LENGTH]
+            self._repo.record_run(source.name, started, _now(), False, error, 0)
+            per_source[source.name] = (False, error, 0)
+            return None
+        self._repo.upsert_accounts(accounts, started)
+        for account_id, account_facts in facts.items():
+            self._repo.replace_facts(account_id, account_facts)
+        self._repo.replace_seasons(source.name, seasons)
+        total = sum(len(v) for v in facts.values())
+        self._repo.record_run(source.name, started, _now(), True, None, total)
+        per_source[source.name] = (True, None, total)
+        return accounts
+
+    async def _tracearr_fallback(self, source, accounts: list[SourceAccount]) -> None:
+        started = _now()
+        try:
+            candidates: dict[str, tuple[ExternalIds, str]] = {}
+            for account in accounts:
+                for media_id, ids, title in await source.watched_shows(account):
+                    candidates.setdefault(media_id, (ids, title))
+            direct: list[SeasonInfo] = [
+                s for s in self._repo.all_seasons() if s.source != "tracearr"
+            ]
+            index = TitleIndex()
+            for season in direct:
+                index.add(season.show_ids, "show")
+            for ids, _ in candidates.values():
+                index.add(ids, "show")
+            index.freeze()
+            known = {index.title_id(s.show_ids, "show") for s in direct}
+            known.discard(None)
+            fallback: list[SeasonInfo] = []
+            for media_id, (ids, title) in candidates.items():
+                if index.title_id(ids, "show") in known:
+                    continue
+                fallback.extend(await source.show_seasons(media_id, ids, title))
+            self._repo.replace_seasons("tracearr", fallback)
+            self._repo.record_run(FALLBACK_RUN_NAME, started, _now(), True, None, len(fallback))
+        except Exception as exc:
+            logger.exception("tracearr season fallback failed")
+            self._repo.record_run(
+                FALLBACK_RUN_NAME, started, _now(), False, str(exc)[:ERROR_MAX_LENGTH], 0
+            )
