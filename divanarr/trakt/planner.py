@@ -204,6 +204,22 @@ def _first_send_date(
     return None, min(counts, key=lambda f: (-counts[f], f))
 
 
+def _matches(
+    entries: list[SentEntry],
+    kind: MediaKind,
+    tokens: frozenset[str],
+    season: int | None,
+    episode: int | None,
+) -> list[SentEntry]:
+    return [
+        e
+        for e in entries
+        if e.kind == kind
+        and e.tokens & tokens
+        and (kind == "movie" or (e.season == season and e.episode == episode))
+    ]
+
+
 def _match(
     entries: list[SentEntry],
     kind: MediaKind,
@@ -211,14 +227,14 @@ def _match(
     season: int | None,
     episode: int | None,
 ) -> SentEntry | None:
-    matches = [
-        e
-        for e in entries
-        if e.kind == kind
-        and e.tokens & tokens
-        and (kind == "movie" or (e.season == season and e.episode == episode))
-    ]
+    """The most recently sent ledger entry for the title, if any."""
+    matches = _matches(entries, kind, tokens, season, episode)
     return max(matches, key=lambda e: e.sent_at) if matches else None
+
+
+def _counted(counts: dict[str, int]) -> str:
+    """The view of a first send, hold or backlog item: every counted family."""
+    return _join({f for f, n in counts.items() if n > 0})
 
 
 def _view(counts: dict[str, int | str]) -> set[str]:
@@ -332,30 +348,35 @@ def plan_account(
                 grown = _grown(entry.counts, counts)
                 if grown:
                     absorbed = _merged_counts(entry.counts, counts)
-                    absorbed[VIEW] = _grown_family(group, grown)
+                    absorbed[VIEW] = _join(set(grown))
                     plan.count_updates.append((entry.id, absorbed))
             continue
 
+        if mode == "backlog":
+            if entry is None:
+                when, _family = _first_send_date(group, counts)
+                if when is None or when < account.baseline_at:
+                    plan.send.append(candidate(when or now, {**counts, VIEW: _counted(counts)}, None))
+                continue
+            # Every baseline row of the title, even one a newer row supersedes,
+            # with its own stored counts so no pending rewatch is absorbed.
+            for row in _matches(sent, head.kind, tokens, season, episode):
+                if row.origin != "baseline" or EXCLUDED in row.counts:
+                    continue
+                assert row.id is not None, "ledger entries always carry an id"
+                when, _family = _first_send_date(group, counts)
+                when = row.watched_at if when is None else min(when, row.watched_at)
+                plan.send.append(candidate(when, dict(row.counts), row.id))
+            continue
+
         if entry is None:
-            when, family = _first_send_date(group, counts)
-            first = candidate(when or now, {**counts, VIEW: family}, None)
-            before = when is None or when < account.baseline_at
-            if mode == "backlog":
-                if before:
-                    plan.send.append(first)
-            elif before:
+            when, _family = _first_send_date(group, counts)
+            first = candidate(when or now, {**counts, VIEW: _counted(counts)}, None)
+            if when is None or when < account.baseline_at:
                 plan.skipped.append((name, "before_baseline"))
                 plan.hold.append(first)
             else:
                 plan.send.append(first)
-            continue
-
-        if mode == "backlog":
-            if entry.origin == "baseline" and EXCLUDED not in entry.counts:
-                when, family = _first_send_date(group, counts)
-                backlog_counts = _merged_counts(entry.counts, counts)
-                backlog_counts[VIEW] = family
-                plan.send.append(candidate(when or now, backlog_counts, entry.id))
             continue
 
         old = entry.counts
@@ -363,10 +384,9 @@ def plan_account(
         if not grown:
             continue
         new_counts = _merged_counts(old, counts)
-        primary = _grown_family(group, grown)
 
         if EXCLUDED in old:
-            new_counts[VIEW] = primary
+            new_counts[VIEW] = _join(set(grown))
             plan.count_updates.append((entry.id, new_counts))
             continue
 
@@ -377,13 +397,18 @@ def plan_account(
             plan.count_updates.append((entry.id, new_counts))
             continue
 
-        new_counts[VIEW] = primary
+        new_counts[VIEW] = _join(set(grown))
         plan.count_updates.append((entry.id, new_counts))
-        dates = sorted(set(_family_dates(group, primary)), reverse=True)
-        sends = min(max(grown.values()), max(1, len(dates)))
+        primary = _grown_family(group, grown)
+        dates = _family_dates(group, primary)
         if not dates:
-            dates = [max((o.date for o in group if o.date is not None), default=now)]
-        for when in dates[:sends]:
+            plan.send.append(candidate(now, new_counts, entry.id))
+            continue
+        # Never send a date before the baseline or already covered by the entry.
+        floor = max(account.baseline_at, entry.watched_at)
+        eligible = sorted({d for d in dates if d > floor}, reverse=True)
+        # No eligible date: history the ledger had not counted yet, absorbed.
+        for when in eligible[: grown[primary]]:
             plan.send.append(candidate(when, new_counts, entry.id))
 
     plan.skipped.extend((n, "no_ids") for _, n in sorted(no_ids.items(), key=lambda kv: kv[1]))
