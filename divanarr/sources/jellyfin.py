@@ -59,6 +59,13 @@ def _poster(item_id: str | None, tag: str | None) -> str | None:
     return None
 
 
+def jellyfin_auth_header(apikey: str | None) -> str:
+    return (
+        'MediaBrowser Client="Divanarr", Device="server", DeviceId="divanarr", '
+        f'Version="{__version__}", Token="{apikey}"'
+    )
+
+
 class JellyfinSource:
     name = "jellyfin"
 
@@ -66,10 +73,7 @@ class JellyfinSource:
         self._settings = settings
         self._owns_client = client is None
         if client is None:
-            auth = (
-                'MediaBrowser Client="Divanarr", Device="server", DeviceId="divanarr", '
-                f'Version="{__version__}", Token="{settings.jellyfin_apikey}"'
-            )
+            auth = jellyfin_auth_header(settings.jellyfin_apikey)
             client = make_client(
                 settings.jellyfin_url or "", {"Authorization": auth}, settings.http_timeout
             )
