@@ -11,13 +11,13 @@ MediaKind = Literal["movie", "episode"]
 _IMDB_RE = re.compile(r"^tt\d+$")
 
 
-def _valid_positive_int(value: int | None) -> int | None:
+def valid_positive_int(value: int | None) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return value
     return None
 
 
-def _valid_imdb(value: str | None) -> str | None:
+def valid_imdb(value: str | None) -> str | None:
     if isinstance(value, str) and _IMDB_RE.match(value.lower()):
         return value
     return None
@@ -31,22 +31,22 @@ class ExternalIds:
 
     def tokens(self, namespace: Literal["movie", "show"]) -> frozenset[str]:
         out: set[str] = set()
-        tmdb = _valid_positive_int(self.tmdb)
+        tmdb = valid_positive_int(self.tmdb)
         if tmdb is not None:
             out.add(f"{namespace}|tmdb:{tmdb}")
-        imdb = _valid_imdb(self.imdb)
+        imdb = valid_imdb(self.imdb)
         if imdb is not None:
             out.add(f"{namespace}|imdb:{imdb.lower()}")
-        tvdb = _valid_positive_int(self.tvdb)
+        tvdb = valid_positive_int(self.tvdb)
         if tvdb is not None:
             out.add(f"{namespace}|tvdb:{tvdb}")
         return frozenset(out)
 
     def is_empty(self) -> bool:
         return (
-            _valid_positive_int(self.tmdb) is None
-            and _valid_imdb(self.imdb) is None
-            and _valid_positive_int(self.tvdb) is None
+            valid_positive_int(self.tmdb) is None
+            and valid_imdb(self.imdb) is None
+            and valid_positive_int(self.tvdb) is None
         )
 
     def to_json(self) -> str:

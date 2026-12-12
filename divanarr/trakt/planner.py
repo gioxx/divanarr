@@ -16,8 +16,8 @@ from divanarr.models import (
     MediaKind,
     Play,
     WatchFact,
-    _valid_imdb,
-    _valid_positive_int,
+    valid_imdb,
+    valid_positive_int,
 )
 
 if TYPE_CHECKING:  # the store module does I/O; only its types are needed here
@@ -28,7 +28,7 @@ if TYPE_CHECKING:  # the store module does I/O; only its types are needed here
 TRACEARR_PREFIX = "tracearr:"
 TRACEARR = "tracearr"
 VIEW = "_view"  # comma-joined, sorted families counted for the current view
-EXCLUDED = "_excluded"
+EXCLUDED = "_excluded"  # a backlog title the user left out: never proposed again
 
 
 @dataclass
@@ -171,13 +171,13 @@ def _family_dates(group: list[_Obs], family: str) -> list[datetime]:
 
 def _merged_ids(group: list[_Obs]) -> ExternalIds:
     ordered = sorted(group, key=lambda o: (o.is_play, o.account))
-    tmdb = next((o.ids.tmdb for o in ordered if _valid_positive_int(o.ids.tmdb)), None)
-    imdb = next((o.ids.imdb for o in ordered if _valid_imdb(o.ids.imdb)), None)
-    tvdb = next((o.ids.tvdb for o in ordered if _valid_positive_int(o.ids.tvdb)), None)
+    tmdb = next((o.ids.tmdb for o in ordered if valid_positive_int(o.ids.tmdb)), None)
+    imdb = next((o.ids.imdb for o in ordered if valid_imdb(o.ids.imdb)), None)
+    tvdb = next((o.ids.tvdb for o in ordered if valid_positive_int(o.ids.tvdb)), None)
     return ExternalIds(tmdb=tmdb, imdb=imdb, tvdb=tvdb)
 
 
-def _send_allowed(
+def send_allowed(
     kind: MediaKind, tokens: frozenset[str], rules: dict[tuple[str, str], bool]
 ) -> bool:
     rule_kind = _namespace(kind)
@@ -204,32 +204,50 @@ def _first_send_date(
     return None, min(counts, key=lambda f: (-counts[f], f))
 
 
+_LedgerKey = tuple[str, str, int | None, int | None]
+
+
+def _ledger_index(entries: list[SentEntry]) -> dict[_LedgerKey, list[SentEntry]]:
+    """Ledger entries by (kind, token, season, episode); movies carry no S/E."""
+    index: dict[_LedgerKey, list[SentEntry]] = defaultdict(list)
+    for e in entries:
+        season, episode = (None, None) if e.kind == "movie" else (e.season, e.episode)
+        for t in e.tokens:
+            index[(e.kind, t, season, episode)].append(e)
+    return index
+
+
 def _matches(
-    entries: list[SentEntry],
+    index: dict[_LedgerKey, list[SentEntry]],
     kind: MediaKind,
     tokens: frozenset[str],
     season: int | None,
     episode: int | None,
 ) -> list[SentEntry]:
-    return [
-        e
-        for e in entries
-        if e.kind == kind
-        and e.tokens & tokens
-        and (kind == "movie" or (e.season == season and e.episode == episode))
-    ]
+    """Every ledger entry sharing a token with the title (and its S/E), once each."""
+    if kind == "movie":
+        season, episode = None, None
+    found: dict[int, SentEntry] = {}
+    for t in tokens:
+        for e in index.get((kind, t, season, episode), ()):
+            found.setdefault(id(e), e)
+    matches = list(found.values())
+    for e in matches:
+        if e.id is None:
+            raise RuntimeError("ledger entries always carry an id")
+    return matches
 
 
 def _match(
-    entries: list[SentEntry],
+    index: dict[_LedgerKey, list[SentEntry]],
     kind: MediaKind,
     tokens: frozenset[str],
     season: int | None,
     episode: int | None,
 ) -> SentEntry | None:
     """The most recently sent ledger entry for the title, if any."""
-    matches = _matches(entries, kind, tokens, season, episode)
-    return max(matches, key=lambda e: e.sent_at) if matches else None
+    matches = _matches(index, kind, tokens, season, episode)
+    return max(matches, key=lambda e: (e.sent_at, e.id or 0)) if matches else None
 
 
 def _counted(counts: dict[str, int]) -> str:
@@ -260,8 +278,8 @@ def _merged_counts(old: dict[str, int | str], counts: dict[str, int]) -> dict[st
     return merged
 
 
-def _grown_family(group: list[_Obs], grown: dict[str, int]) -> str:
-    """The family that grew for real.
+def _grown_family(group: list[_Obs], grown: list[str]) -> str:
+    """The family that grew for real, among `grown`.
 
     Tracearr first (it records the actual play). Otherwise the family whose
     newest date is the oldest: a mirror copy is dated later than the real watch.
@@ -319,6 +337,7 @@ def plan_account(
                 groups[gkey].append(o)
                 group_title[gkey] = tid
 
+    ledger = _ledger_index(sent)
     plan = Plan()
     for (kind, _key), group in sorted(groups.items()):
         title_id = group_title[(kind, _key)]
@@ -330,9 +349,6 @@ def plan_account(
         name = display_name(head.kind, title, show_title, season, episode)
         tokens = frozenset(t for o in group for t in o.ids.tokens(ns))
         counts = _family_counts(group)
-        entry = _match(sent, head.kind, tokens, season, episode)
-        if entry is not None:
-            assert entry.id is not None, "ledger entries always carry an id"
 
         def candidate(
             when: datetime, cand_counts: dict[str, int | str], ledger_id: int | None
@@ -351,7 +367,14 @@ def plan_account(
             )
 
         rule_tokens = frozenset(show_tokens[title_id]) if kind == "episode" else tokens
-        if not _send_allowed(head.kind, rule_tokens, rules):
+        allowed = send_allowed(head.kind, rule_tokens, rules)
+        # A blocked title needs its ledger entry only for the silent count update.
+        entry = (
+            _match(ledger, head.kind, tokens, season, episode)
+            if allowed or mode == "auto"
+            else None
+        )
+        if not allowed:
             plan.skipped.append((name, "rule"))
             if entry is not None and mode == "auto":
                 # Absorbed silently, so it is never sent later as a rewatch.
@@ -370,10 +393,11 @@ def plan_account(
                 continue
             # Every baseline row of the title, even one a newer row supersedes,
             # with its own stored counts so no pending rewatch is absorbed.
-            for row in _matches(sent, head.kind, tokens, season, episode):
+            for row in sorted(
+                _matches(ledger, head.kind, tokens, season, episode), key=lambda e: e.id or 0
+            ):
                 if row.origin != "baseline" or EXCLUDED in row.counts:
                     continue
-                assert row.id is not None, "ledger entries always carry an id"
                 when, _family = _first_send_date(group, counts)
                 when = row.watched_at if when is None else min(when, row.watched_at)
                 plan.send.append(candidate(when, dict(row.counts), row.id))
@@ -395,11 +419,6 @@ def plan_account(
             continue
         new_counts = _merged_counts(old, counts)
 
-        if EXCLUDED in old:
-            new_counts[VIEW] = _join(set(grown))
-            plan.count_updates.append((entry.id, new_counts))
-            continue
-
         view = _view(old)
         if all(f not in view for f in grown) and now - entry.sent_at <= mirror_window:
             # A mirror of the view already counted: record it, send nothing.
@@ -409,17 +428,21 @@ def plan_account(
 
         new_counts[VIEW] = _join(set(grown))
         plan.count_updates.append((entry.id, new_counts))
-        primary = _grown_family(group, grown)
-        dates = _family_dates(group, primary)
-        if not dates:
-            plan.send.append(candidate(now, new_counts, entry.id))
-            continue
+        # A rewatch carries no backlog exclusion: that flag stays on its own row.
+        send_counts = {k: v for k, v in new_counts.items() if k != EXCLUDED}
         # Never send a date before the baseline or already covered by the entry.
         floor = max(account.baseline_at, entry.watched_at)
-        eligible = sorted({d for d in dates if d > floor}, reverse=True)
-        # No eligible date: history the ledger had not counted yet, absorbed.
+        family_dates = {f: _family_dates(group, f) for f in grown}
+        if not any(family_dates.values()):
+            plan.send.append(candidate(now, send_counts, entry.id))
+            continue
+        past_floor = [f for f in grown if any(d > floor for d in family_dates[f])]
+        if not past_floor:
+            continue  # history the ledger had not counted yet, absorbed
+        primary = _grown_family(group, past_floor)
+        eligible = sorted({d for d in family_dates[primary] if d > floor}, reverse=True)
         for when in eligible[: grown[primary]]:
-            plan.send.append(candidate(when, new_counts, entry.id))
+            plan.send.append(candidate(when, send_counts, entry.id))
 
     plan.skipped.extend((n, "no_ids") for _, n in sorted(no_ids.items(), key=lambda kv: kv[1]))
     plan.send.sort(key=lambda c: (c.watched_at, c.title))
@@ -432,13 +455,13 @@ def _iso(value: datetime) -> str:
 
 def ids_json(ids: ExternalIds) -> dict[str, int | str]:
     out: dict[str, int | str] = {}
-    tmdb = _valid_positive_int(ids.tmdb)
+    tmdb = valid_positive_int(ids.tmdb)
     if tmdb is not None:
         out["tmdb"] = tmdb
-    imdb = _valid_imdb(ids.imdb)
+    imdb = valid_imdb(ids.imdb)
     if imdb is not None:
         out["imdb"] = imdb
-    tvdb = _valid_positive_int(ids.tvdb)
+    tvdb = valid_positive_int(ids.tvdb)
     if tvdb is not None:
         out["tvdb"] = tvdb
     return out

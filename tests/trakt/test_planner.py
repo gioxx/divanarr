@@ -1,5 +1,7 @@
+import os
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -540,8 +542,11 @@ def test_blocked_title_with_entry_absorbs_counts():
 
 def test_entry_without_id_is_an_error():
     entry = ledger(None, {"jellyfin": 1, "_view": "jellyfin"}, NOW - timedelta(days=5))
-    with pytest.raises(AssertionError):
+    with pytest.raises(RuntimeError):
         plan([movie("jellyfin:alice", watched_at=D, count=2)], sent=[entry])
+    with pytest.raises(RuntimeError):
+        plan([movie("jellyfin:alice", watched_at=BASELINE - timedelta(days=9))],
+             sent=[ledger(None, {"jellyfin": 1}, NOW, origin="baseline")], mode="backlog")
 
 
 def test_most_recent_ledger_entry_is_used():
@@ -551,11 +556,74 @@ def test_most_recent_ledger_entry_is_used():
     assert [c.ledger_id for c in result.send] == [4]
 
 
-def test_excluded_entry_never_sends_but_counts_update():
-    entry = ledger(7, {"jellyfin": 1, "_excluded": 1, "_view": "jellyfin"}, NOW - timedelta(days=5))
-    result = plan([movie("jellyfin:alice", watched_at=D, count=3)], sent=[entry])
+def test_excluded_entry_is_never_proposed_but_a_later_rewatch_is_sent():
+    old_date = BASELINE - timedelta(days=100)
+    excluded = ledger(
+        7,
+        {"jellyfin": 1, "_excluded": 1, "_view": "jellyfin"},
+        BASELINE + timedelta(days=1),
+        origin="baseline",
+        watched_at=old_date,
+    )
+    # The backlog never proposes it again.
+    backlog = plan([movie("jellyfin:alice", watched_at=old_date)], sent=[excluded], mode="backlog")
+    assert backlog.send == []
+
+    # A rewatch after the floor (baseline, or the entry's own date) is sent.
+    rewatched = NOW - timedelta(days=2)
+    result = plan([movie("jellyfin:alice", watched_at=rewatched, count=2)], sent=[excluded])
+    [cand] = result.send
+    assert (cand.ledger_id, cand.watched_at) == (7, rewatched)
+    assert "_excluded" not in cand.counts
+    # The excluded row keeps its flag, so the backlog still skips it.
+    assert result.count_updates == [(7, {"jellyfin": 2, "_excluded": 1, "_view": "jellyfin"})]
+
+    # Growth dated before the floor is absorbed, flag kept.
+    stale = plan([movie("jellyfin:alice", watched_at=old_date, count=3)], sent=[excluded])
+    assert stale.send == []
+    assert stale.count_updates == [(7, {"jellyfin": 3, "_excluded": 1, "_view": "jellyfin"})]
+
+
+def test_new_family_with_old_history_does_not_hide_a_real_rewatch():
+    # Case E: Plex appears with old history in the same refresh as a Jellyfin rewatch.
+    entry = ledger(8, {"jellyfin": 1, "_view": "jellyfin"}, NOW - timedelta(days=30))
+    rewatched = NOW - timedelta(hours=3)
+    result = plan(
+        [
+            movie("jellyfin:alice", watched_at=rewatched, count=2),
+            movie("plex:alice", watched_at=BASELINE - timedelta(days=100)),
+        ],
+        sent=[entry],
+    )
+    [cand] = result.send
+    assert (cand.ledger_id, cand.watched_at) == (8, rewatched)
+    assert result.count_updates == [(8, {"jellyfin": 2, "plex": 1, "_view": "jellyfin,plex"})]
+
+    # A dated grown family past the floor wins over an undated one.
+    result = plan(
+        [movie("jellyfin:alice", watched_at=rewatched, count=2), movie("plex:alice", watched_at=None)],
+        sent=[entry],
+    )
+    assert [c.watched_at for c in result.send] == [rewatched]
+
+
+@pytest.mark.perf
+def test_planner_scales_with_a_large_ledger():
+    """A guard, not a benchmark: 5,000 episodes against 5,000 ledger rows."""
+    facts, sent = [], []
+    for s in range(100):
+        ids = ExternalIds(tvdb=1000 + s, tmdb=5000 + s)
+        for e in range(1, 51):
+            facts.append(episode("jellyfin:alice", ep=e, show_ids=ids, watched_at=NOW - timedelta(days=3)))
+            sent.append(
+                SentEntry(len(sent) + 1, "episode", ids.tokens("show"), 1, e, NOW - timedelta(days=3),
+                          {"jellyfin": 1, "_view": "jellyfin"}, "sync", NOW - timedelta(days=2))
+            )
+    start = time.perf_counter()
+    result = plan(facts, rules={("show", "show|tvdb:1000"): True}, sent=sent)
+    elapsed = time.perf_counter() - start
     assert result.send == []
-    assert result.count_updates == [(7, {"jellyfin": 3, "_excluded": 1, "_view": "jellyfin"})]
+    assert elapsed < (5.0 if os.environ.get("CI") else 1.0)
 
 
 def test_payload_shapes_movies_and_shows():

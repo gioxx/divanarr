@@ -15,7 +15,7 @@ from typing import Literal
 
 from divanarr.keys import TitleIndex
 from divanarr.models import ExternalIds, Play, WatchFact
-from divanarr.trakt.planner import TRACEARR_PREFIX, _send_allowed
+from divanarr.trakt.planner import TRACEARR_PREFIX, send_allowed
 from divanarr.web.text import fold
 
 NEW_WINDOW = timedelta(days=14)
@@ -123,7 +123,7 @@ def rule_state(kind: str, tokens: frozenset[str], rules: Rules) -> RuleState:
 
 def receives(kind: str, tokens: frozenset[str], rules: Rules) -> bool:
     """Whether the account would be sent the title: the rule, else movies yes and shows no."""
-    return _send_allowed("movie" if kind == "movie" else "episode", tokens, rules)
+    return send_allowed("movie" if kind == "movie" else "episode", tokens, rules)
 
 
 def letter_of(title: str) -> str:

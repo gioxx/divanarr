@@ -10,3 +10,6 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "perf: a timing guard (not a benchmark); deselect with -m 'not perf'",
+]
