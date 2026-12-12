@@ -8,13 +8,14 @@ services:
     volumes:
       - divanarr-data:/data
     environment:
-      # Configure at least one source (Tracearr, Jellyfin or Plex).
-      TRACEARR_URL: https://your-tracearr
-      TRACEARR_APIKEY: your-tracearr-api-key
+      # Configure at least one source (Jellyfin, Plex or Tracearr).
+      # Jellyfin is the example; uncomment the sources you use.
       JELLYFIN_URL: https://your-jellyfin
-      JELLYFIN_APIKEY: your-jellyfin-api-key
-      PLEX_URL: https://your-plex
-      PLEX_TOKEN: your-plex-token
+      JELLYFIN_APIKEY: your-jellyfin-admin-api-key
+      # PLEX_URL: https://your-plex
+      # PLEX_TOKEN: your-plex-admin-token
+      # TRACEARR_URL: https://your-tracearr
+      # TRACEARR_APIKEY: your-tracearr-api-key
       # Optional tuning (defaults shown).
       # REFRESH_MINUTES: 30
       # WATCH_THRESHOLD: 0.95

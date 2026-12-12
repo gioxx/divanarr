@@ -1,4 +1,5 @@
-FROM node:22-alpine AS css
+# The CSS is platform-independent: build it once on the native platform.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS css
 WORKDIR /build
 COPY package.json package-lock.json tailwind.config.js ./
 RUN npm ci
@@ -32,6 +33,6 @@ VOLUME /data
 EXPOSE 8090
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=4)"]
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('PORT', '8090'), timeout=4)"]
 
 CMD ["python", "-m", "divanarr"]
