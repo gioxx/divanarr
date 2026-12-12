@@ -1,0 +1,4 @@
+{"Items": [
+  {"Id": "s-bb", "Name": "Breaking Bad", "Type": "Series", "ProviderIds": {"Tmdb": "1396", "Tvdb": "81189"}, "ImageTags": {"Primary": "tagbb"}},
+  {"Id": "s-none", "Name": "Unknown Show", "Type": "Series", "ProviderIds": {}}
+], "TotalRecordCount": 2}

@@ -1,0 +1,9 @@
+{"Items": [
+  {"Id": "e1", "Name": "Cat's in the Bag...", "Type": "Episode", "SeriesId": "s-bb", "SeriesName": "Breaking Bad",
+   "ParentIndexNumber": 1, "IndexNumber": 3, "RunTimeTicks": 1000000000,
+   "SeriesPrimaryImageTag": "tagbb",
+   "UserData": {"Played": false, "PlayCount": 0, "PlaybackPositionTicks": 960000000}},
+  {"Id": "e2", "Name": "Half way", "Type": "Episode", "SeriesId": "s-bb", "SeriesName": "Breaking Bad",
+   "ParentIndexNumber": 1, "IndexNumber": 4, "RunTimeTicks": 1000000000,
+   "UserData": {"Played": false, "PlayCount": 0, "PlaybackPositionTicks": 500000000}}
+], "TotalRecordCount": 2}

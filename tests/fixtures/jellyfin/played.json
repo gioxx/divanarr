@@ -1,0 +1,9 @@
+{"Items": [
+  {"Id": "m1", "Name": "Heat", "Type": "Movie", "ProductionYear": 1995,
+   "ProviderIds": {"Tmdb": "949", "Imdb": "tt0113277"},
+   "RunTimeTicks": 102000000000, "CommunityRating": 8.3,
+   "ImageTags": {"Primary": "tagm1"},
+   "UserData": {"Played": true, "PlayCount": 2, "LastPlayedDate": "2026-05-06T20:11:42.1234567Z", "PlaybackPositionTicks": 0}},
+  {"Id": "m2", "Name": "No Poster", "Type": "Movie", "ProviderIds": {"Tmdb": "5"},
+   "UserData": {"Played": true, "PlayCount": 0}}
+], "TotalRecordCount": 2}
