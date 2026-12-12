@@ -217,3 +217,42 @@ async def test_paged_queries_use_a_stable_sort(settings: Settings):
         calls = list(router.calls)
     assert len(calls) == 3
     assert all(c.request.url.params.get("SortBy") == "SortName,Id" for c in calls)
+
+
+async def test_items_by_id_batches_and_maps_types(settings: Settings):
+    ids = [f"{n:032x}" for n in range(150)]
+    seen: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        seen.append(params)
+        batch = params["Ids"].split(",")
+        items = []
+        for item_id in batch:
+            n = int(item_id, 16)
+            kind = {0: "Movie", 1: "Series", 2: "Episode"}[n % 3]
+            items.append(
+                {"Id": item_id, "Type": kind, "Name": f"Item {n}", "ProviderIds": {"Tmdb": str(n + 1)}}
+            )
+        return page(items)
+
+    with respx.mock() as router:
+        router.get(f"{BASE}/Items").mock(side_effect=handler)
+        source = JellyfinSource(settings)
+        found = await source.items_by_id(ids)
+        await source.aclose()
+
+    assert [len(p["Ids"].split(",")) for p in seen] == [100, 50]
+    assert all(p["Recursive"] == "true" and p["Fields"] == "ProviderIds" for p in seen)
+    assert found[ids[0]] == ("movie", ExternalIds(tmdb=1), "Item 0")
+    assert found[ids[1]] == ("series", ExternalIds(tmdb=2), "Item 1")
+    assert ids[2] not in found  # an Episode is not a rule target
+    assert len(found) == 100
+
+
+async def test_items_by_id_with_no_ids_makes_no_request(settings: Settings):
+    with respx.mock() as router:
+        source = JellyfinSource(settings)
+        assert await source.items_by_id([]) == {}
+        await source.aclose()
+    assert not router.calls

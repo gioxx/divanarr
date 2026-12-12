@@ -104,6 +104,24 @@ def _chunks(items: list[Candidate], size: int) -> Iterable[list[Candidate]]:
         yield items[start : start + size]
 
 
+def source_data(
+    repo: Repo, store: TraktStore, people: PeopleService
+) -> tuple[list[WatchFact], list[Play], dict[str, str]]:
+    """Facts and plays of the source people's accounts, with each account's family."""
+    selected = set(store.source_people())
+    account_sources = {
+        a.id: a.source
+        for person in people.list()
+        if person.id in selected
+        for a in person.accounts
+    }
+    facts = [f for f in repo.all_facts() if f.account_id in account_sources]
+    plays = [
+        p for p in repo.all_plays() if TRACEARR_PREFIX + p.tracearr_user_id in account_sources
+    ]
+    return facts, plays, account_sources
+
+
 class TraktSyncer:
     def __init__(
         self,
@@ -164,21 +182,7 @@ class TraktSyncer:
             return results
 
     def _source_data(self) -> tuple[list[WatchFact], list[Play], dict[str, str]]:
-        """Facts and plays of the source people's accounts, with each account's family."""
-        selected = set(self._store.source_people())
-        account_sources = {
-            a.id: a.source
-            for person in self._people.list()
-            if person.id in selected
-            for a in person.accounts
-        }
-        facts = [f for f in self._repo.all_facts() if f.account_id in account_sources]
-        plays = [
-            p
-            for p in self._repo.all_plays()
-            if TRACEARR_PREFIX + p.tracearr_user_id in account_sources
-        ]
-        return facts, plays, account_sources
+        return source_data(self._repo, self._store, self._people)
 
     async def _sync_account(
         self,

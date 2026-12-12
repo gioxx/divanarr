@@ -3,16 +3,18 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
 from divanarr import __version__
 from divanarr.config import Settings
-from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
+from divanarr.models import ExternalIds, MediaKind, SeasonInfo, SourceAccount, WatchFact
 from divanarr.sources.http import make_client
 
 PAGE_SIZE = 2000
+IDS_BATCH = 100
+ITEM_TYPES: dict[str, MediaKind | Literal["series"]] = {"Movie": "movie", "Series": "series"}
 TICKS_PER_MINUTE = 600_000_000
 WATCHED_FIELDS = (
     "ProviderIds,SeriesId,UserData,RunTimeTicks,CommunityRating,ProductionYear,"
@@ -191,6 +193,27 @@ class JellyfinSource:
             poster=_poster(item["Id"], (item.get("ImageTags") or {}).get("Primary")),
             show_title=None,
         )
+
+    async def items_by_id(
+        self, ids: list[str]
+    ) -> dict[str, tuple[MediaKind | Literal["series"], ExternalIds, str]]:
+        """Movies and series by Jellyfin item id: (type, provider ids, name).
+
+        Ids that are missing, or are neither a movie nor a series, are left out.
+        """
+        out: dict[str, tuple[MediaKind | Literal["series"], ExternalIds, str]] = {}
+        unique = list(dict.fromkeys(ids))
+        for start in range(0, len(unique), IDS_BATCH):
+            batch = unique[start : start + IDS_BATCH]
+            items = await self._items(
+                "/Items",
+                {"Ids": ",".join(batch), "Recursive": "true", "Fields": "ProviderIds"},
+            )
+            for item in items:
+                kind = ITEM_TYPES.get(item.get("Type") or "")
+                if kind is not None and item.get("Id"):
+                    out[item["Id"]] = (kind, _ids(item.get("ProviderIds")), item.get("Name") or "")
+        return out
 
     async def seasons(self) -> list[SeasonInfo]:
         series = await self._series("/Items")
