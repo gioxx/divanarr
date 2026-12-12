@@ -15,9 +15,9 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from divanarr.db import _parse_utc, _utc_iso
+from divanarr.db import parse_utc, utc_iso
 from divanarr.trakt.client import TraktError, Tokens
-from divanarr.trakt.planner import display_name
+from divanarr.trakt.planner import TRACEARR_PREFIX, display_name
 from divanarr.trakt.store import TraktAccount
 from divanarr.trakt.sync import backlog_key, source_data
 from divanarr.trakt.titles import (
@@ -102,7 +102,7 @@ def _account_view(request: Request, account: TraktAccount) -> dict[str, Any]:
         "enabled": account.enabled,
         "backlog_pending": account.backlog_state == "pending",
         "last": last,
-        "last_at": _parse_utc(last["started_at"]) if last else None,
+        "last_at": parse_utc(last["started_at"]) if last else None,
         "skipped": skipped,
     }
 
@@ -141,7 +141,7 @@ def _recent_watches(request: Request) -> list[_Recent]:
             f.watched_at, f.poster)
     for p in plays:
         if p.watched:
-            add("tracearr:" + p.tracearr_user_id, p.kind, p.title, p.show_title, p.year,
+            add(TRACEARR_PREFIX + p.tracearr_user_id, p.kind, p.title, p.show_title, p.year,
                 p.season, p.episode, p.stopped_at or p.started_at, None)
     ordered = sorted(rows.values(), key=lambda r: r.when or _EPOCH, reverse=True)
     return ordered[:RECENT_LIMIT]
@@ -414,7 +414,7 @@ def _stored_preview(request: Request, account_id: int) -> tuple[dict[str, Any] |
     stored = request.app.state.repo.kv_get(_backlog_key(account_id), None)
     if not isinstance(stored, dict) or not isinstance(stored.get("items"), list):
         return None, False
-    at = _parse_utc(stored.get("at")) if isinstance(stored.get("at"), str) else None
+    at = parse_utc(stored.get("at")) if isinstance(stored.get("at"), str) else None
     return stored, at is None or datetime.now(UTC) - at > BACKLOG_MAX_AGE
 
 
@@ -425,11 +425,11 @@ def _backlog_view(
     preview = None
     if stored is not None and not stale:
         preview = {
-            "at": _parse_utc(stored["at"]),
+            "at": parse_utc(stored["at"]),
             "stamp": stored["at"],
             "items": [
                 {"index": n, "title": i["title"], "kind": i["kind"],
-                 "when": _parse_utc(i["watched_at"])}
+                 "when": parse_utc(i["watched_at"])}
                 for n, i in enumerate(stored["items"])
             ],
         }
@@ -450,7 +450,7 @@ def _run_view(run: dict[str, Any]) -> dict[str, Any]:
     for pair in pairs:
         if isinstance(pair, list) and len(pair) == 2:
             groups.setdefault(str(pair[1]), []).append(str(pair[0]))
-    return {**run, "when": _parse_utc(run["started_at"]), "groups": groups}
+    return {**run, "when": parse_utc(run["started_at"]), "groups": groups}
 
 
 def _account_page(
@@ -511,7 +511,7 @@ def _item(cand: Any) -> dict[str, Any]:
         "key": sorted(backlog_key(cand)),
         "title": display_name(cand.kind, cand.title, cand.show_title, cand.season, cand.episode),
         "kind": cand.kind,
-        "watched_at": _utc_iso(cand.watched_at),
+        "watched_at": utc_iso(cand.watched_at),
     }
 
 
@@ -533,7 +533,7 @@ async def backlog_preview(request: Request, account_id: int) -> Response:
         return await _backlog_reply(request, account, (f"trakt.backlog.error.{exc.kind}", {}))
     request.app.state.repo.kv_set(
         _backlog_key(account_id),
-        {"at": _utc_iso(datetime.now(UTC)), "items": [_item(c) for c in candidates]},
+        {"at": utc_iso(datetime.now(UTC)), "items": [_item(c) for c in candidates]},
     )
     if is_htmx(request):
         return await _backlog_reply(request, account)

@@ -207,7 +207,13 @@ class TracearrSource:
             if since is not None:
                 params["since"] = since.astimezone(UTC).isoformat()
             for row in await self._paged("/history", params):
-                out.append(self._play(row, media_type, show_ids))
+                try:
+                    out.append(self._play(row, media_type, show_ids))
+                except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                    # The type only: a row's values may be anything.
+                    logger.warning(
+                        "skipping a malformed Tracearr history row: %s", type(exc).__name__
+                    )
         return out
 
     @staticmethod

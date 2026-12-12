@@ -367,3 +367,30 @@ async def test_plays_without_since_sends_no_since(settings: Settings):
         await source.plays(None, {})
         await source.aclose()
     assert all("since" not in c.request.url.params for c in route.calls)
+
+
+async def test_plays_skips_malformed_rows_and_logs_the_type(settings: Settings, caplog):
+    movies = load("history_movies.json")
+    good = movies["data"][0]
+    movies["data"] = [
+        {**good, "id": "p-no-user", "user": None},
+        {**good, "id": "p-bad-date", "started_at": "secret-not-a-date"},
+        {key: value for key, value in good.items() if key != "started_at"},
+        good,
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params["media_type"] == "movie":
+            return httpx.Response(200, json=movies)
+        return httpx.Response(200, json=load("history_episodes.json"))
+
+    with respx.mock() as router:
+        router.get(f"{API}/history").mock(side_effect=handler)
+        source = TracearrSource(settings, sleep=FakeSleep())
+        plays = await source.plays(None, SHOW_IDS)
+        await source.aclose()
+    assert [p.play_id for p in plays] == ["p-movie", "p-ep", "p-orphan"]
+    skipped = [r for r in caplog.records if "malformed" in r.getMessage()]
+    assert len(skipped) == 3
+    assert all("secret-not-a-date" not in r.getMessage() for r in caplog.records)
+    assert {r.getMessage().rsplit(" ", 1)[-1] for r in skipped} >= {"TypeError", "ValueError", "KeyError"}

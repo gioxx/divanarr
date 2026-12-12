@@ -238,3 +238,29 @@ def test_migration_2_on_v1_db_keeps_data(tmp_path: Path):
     names = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert TRAKT_TABLES <= names
     c.close()
+
+
+def test_shared_helpers_are_public():
+    from datetime import UTC, datetime
+
+    from divanarr.db import parse_utc, utc_iso
+    from divanarr.models import valid_imdb, valid_positive_int
+    from divanarr.trakt.planner import send_allowed
+
+    when = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
+    assert parse_utc(utc_iso(when)) == when
+    assert valid_imdb("tt0000001") == "tt0000001" and valid_positive_int(-1) is None
+    assert send_allowed("movie", frozenset(), {}) is True
+
+
+def test_no_private_helpers_cross_modules():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "divanarr"
+    for path in root.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"\b(?:repo|_repo)\._conn\b", text), path
+        assert not re.search(r"\bdb_module\._|from divanarr\.db import [^\n]*\b_", text), path
+        if path.name == "routes_trakt.py":
+            assert '"tracearr:"' not in text, "use TRACEARR_PREFIX"

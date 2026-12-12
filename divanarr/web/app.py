@@ -121,14 +121,15 @@ def create_app(
             for task in list(state.tasks):
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
+            # Before the sources close: a refresh it started must not use them.
+            if state.tracearr_events is not None:
+                await state.tracearr_events.aclose()
             for source in active_sources:
                 try:
                     await source.aclose()
                 except Exception:
                     logger.exception("closing source %s failed", source.name)
             await state.posters.aclose()
-            if state.tracearr_events is not None:
-                await state.tracearr_events.aclose()
             if state.trakt_client is not None:
                 await state.trakt_client.aclose()
             with state.repo.lock:

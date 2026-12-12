@@ -71,7 +71,7 @@ def _trakt_row(state) -> dict | None:
     for account in accounts:
         runs = store.last_runs(account.id, 1)
         if runs:
-            when = db_module._parse_utc(runs[0]["started_at"])
+            when = db_module.parse_utc(runs[0]["started_at"])
             last = when if last is None or when > last else last
     events = getattr(state, "tracearr_events", None)
     return {

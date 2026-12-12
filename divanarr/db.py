@@ -150,13 +150,13 @@ def migrate(conn: sqlite3.Connection) -> None:
         conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {version};\nCOMMIT;")
 
 
-def _utc_iso(value: datetime) -> str:
+def utc_iso(value: datetime) -> str:
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("datetime must be timezone-aware")
     return value.astimezone(UTC).isoformat()
 
 
-def _parse_utc(value: str | None) -> datetime | None:
+def parse_utc(value: str | None) -> datetime | None:
     if value is None:
         return None
     return datetime.fromisoformat(value).astimezone(UTC)
@@ -211,7 +211,7 @@ class Repo:
                 self._depth = 0
 
     def upsert_accounts(self, accounts: list[SourceAccount], seen_at: datetime) -> None:
-        seen = _utc_iso(seen_at)
+        seen = utc_iso(seen_at)
         rows = [(a.id, a.source, a.username, a.server_type, int(a.direct), seen) for a in accounts]
         with self.transaction():
             self._conn.executemany(
@@ -255,7 +255,7 @@ class Repo:
                 f.ids.to_json(),
                 f.season,
                 f.episode,
-                _utc_iso(f.watched_at) if f.watched_at is not None else None,
+                utc_iso(f.watched_at) if f.watched_at is not None else None,
                 f.play_count,
                 f.runtime_minutes,
                 f.rating,
@@ -288,7 +288,7 @@ class Repo:
                 ids=ExternalIds.from_json(r["ids"]),
                 season=r["season"],
                 episode=r["episode"],
-                watched_at=_parse_utc(r["watched_at"]),
+                watched_at=parse_utc(r["watched_at"]),
                 play_count=r["play_count"],
                 runtime_minutes=r["runtime_minutes"],
                 rating=r["rating"],
@@ -333,8 +333,8 @@ class Repo:
             (
                 p.play_id, p.tracearr_user_id, p.kind, p.title, p.show_title, p.year,
                 p.ids.to_json(), p.show_media_id, p.season, p.episode,
-                _utc_iso(p.started_at),
-                _utc_iso(p.stopped_at) if p.stopped_at is not None else None,
+                utc_iso(p.started_at),
+                utc_iso(p.stopped_at) if p.stopped_at is not None else None,
                 int(p.watched), int(p.ids.is_empty()),
             )
             for p in plays
@@ -376,8 +376,8 @@ class Repo:
             show_media_id=r["show_media_id"],
             season=r["season"],
             episode=r["episode"],
-            started_at=_parse_utc(r["started_at"]),
-            stopped_at=_parse_utc(r["stopped_at"]),
+            started_at=parse_utc(r["started_at"]),
+            stopped_at=parse_utc(r["stopped_at"]),
             watched=bool(r["watched"]),
         )
 
@@ -392,14 +392,14 @@ class Repo:
     def plays_since(self, since: datetime) -> list[Play]:
         rows = self._conn.execute(
             "SELECT * FROM tracearr_plays WHERE started_at >= ? ORDER BY started_at, play_id",
-            (_utc_iso(since),),
+            (utc_iso(since),),
         ).fetchall()
         return [self._play_from_row(r) for r in rows]
 
     @_locked
     def latest_play_started_at(self) -> datetime | None:
         row = self._conn.execute("SELECT MAX(started_at) AS m FROM tracearr_plays").fetchone()
-        return _parse_utc(row["m"])
+        return parse_utc(row["m"])
 
     @_locked
     def kv_get(self, key: str, default: Any) -> Any:
@@ -435,7 +435,7 @@ class Repo:
                 INSERT INTO refresh_runs (source, started_at, finished_at, ok, error, facts)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (source, _utc_iso(started_at), _utc_iso(finished_at), int(ok), error, facts),
+                (source, utc_iso(started_at), utc_iso(finished_at), int(ok), error, facts),
             )
 
     @_locked
@@ -449,8 +449,8 @@ class Repo:
         ).fetchall()
         return {
             r["source"]: {
-                "started_at": _parse_utc(r["started_at"]),
-                "finished_at": _parse_utc(r["finished_at"]),
+                "started_at": parse_utc(r["started_at"]),
+                "finished_at": parse_utc(r["finished_at"]),
                 "ok": bool(r["ok"]),
                 "error": r["error"],
                 "facts": r["facts"],
@@ -463,7 +463,7 @@ class Repo:
         rows = self._conn.execute(
             "SELECT finished_at FROM refresh_runs WHERE ok = 1"
         ).fetchall()
-        finished = [_parse_utc(r["finished_at"]) for r in rows]
+        finished = [parse_utc(r["finished_at"]) for r in rows]
         return max(finished, default=None)
 
     def create_person(self, name: str) -> int:

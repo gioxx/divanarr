@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from divanarr.db import Repo, _parse_utc, _utc_iso
+from divanarr.db import Repo, parse_utc, utc_iso
 from divanarr.people import PeopleService
 from divanarr.trakt.client import Tokens, TraktClient
 
@@ -42,7 +42,7 @@ class SentEntry:
 
 
 def _require(value: str | None) -> datetime:
-    parsed = _parse_utc(value)
+    parsed = parse_utc(value)
     if parsed is None:
         raise ValueError("missing timestamp")
     return parsed
@@ -55,7 +55,7 @@ class TraktStore:
     def rebind(self, repo: Repo) -> None:
         """Point at a new repo (after the database file was replaced)."""
         self._repo = repo
-        self._conn = repo._conn
+        self._conn = repo.conn
 
     def _account(self, row: Any) -> TraktAccount:
         return TraktAccount(
@@ -76,7 +76,7 @@ class TraktStore:
                 self._conn.execute(
                     "UPDATE trakt_accounts SET access_token = ?, refresh_token = ?, "
                     "expires_at = ? WHERE id = ?",
-                    (tokens.access_token, tokens.refresh_token, _utc_iso(tokens.expires_at), row["id"]),
+                    (tokens.access_token, tokens.refresh_token, utc_iso(tokens.expires_at), row["id"]),
                 )
                 return int(row["id"])
             cur = self._conn.execute(
@@ -87,8 +87,8 @@ class TraktStore:
                     username,
                     tokens.access_token,
                     tokens.refresh_token,
-                    _utc_iso(tokens.expires_at),
-                    _utc_iso(baseline_at),
+                    utc_iso(tokens.expires_at),
+                    utc_iso(baseline_at),
                 ),
             )
             return int(cur.lastrowid)  # type: ignore[arg-type]
@@ -110,7 +110,7 @@ class TraktStore:
             self._conn.execute(
                 "UPDATE trakt_accounts SET access_token = ?, refresh_token = ?, expires_at = ? "
                 "WHERE id = ?",
-                (tokens.access_token, tokens.refresh_token, _utc_iso(tokens.expires_at), account_id),
+                (tokens.access_token, tokens.refresh_token, utc_iso(tokens.expires_at), account_id),
             )
 
     def set_enabled(self, account_id: int, enabled: bool) -> None:
@@ -129,7 +129,7 @@ class TraktStore:
         with self._repo.transaction():
             self._conn.execute(
                 "UPDATE trakt_accounts SET baseline_at = ? WHERE id = ?",
-                (_utc_iso(baseline_at), account_id),
+                (utc_iso(baseline_at), account_id),
             )
 
     def reset_all_accounts(self, baseline_at: datetime) -> None:
@@ -142,7 +142,7 @@ class TraktStore:
         with self._repo.transaction():
             self._conn.execute(
                 "UPDATE trakt_accounts SET baseline_at = ?, backlog_state = 'pending'",
-                (_utc_iso(baseline_at),),
+                (utc_iso(baseline_at),),
             )
 
     def delete_account(self, account_id: int) -> None:
@@ -214,10 +214,10 @@ class TraktStore:
                         e.kind,
                         e.season,
                         e.episode,
-                        _utc_iso(e.watched_at),
+                        utc_iso(e.watched_at),
                         json.dumps(e.counts),
                         e.origin,
-                        _utc_iso(e.sent_at),
+                        utc_iso(e.sent_at),
                     ),
                 )
                 self._conn.executemany(
@@ -251,7 +251,7 @@ class TraktStore:
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     account_id,
-                    _utc_iso(datetime.now(UTC)),
+                    utc_iso(datetime.now(UTC)),
                     int(ok),
                     sent_movies,
                     sent_episodes,

@@ -53,7 +53,9 @@ class TracearrEvents:
             )
         self._client = client
         self._pending: asyncio.Task[None] | None = None  # waiting out the debounce
-        self._running: asyncio.Task[None] | None = None  # inside on_stopped
+        # Inside on_stopped: past the debounce, a later stop never cancels them,
+        # so several may run at once. Kept here so aclose() can cancel them all.
+        self._running: set[asyncio.Task[None]] = set()
         self._connected = False
 
     @property
@@ -63,9 +65,13 @@ class TracearrEvents:
 
     async def aclose(self) -> None:
         self._cancel_pending()
-        if self._running is not None and not self._running.done():
-            self._running.cancel()
-        self._running = None
+        running = list(self._running)
+        for task in running:
+            task.cancel()
+        for task in running:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self._running.clear()
         if self._owns_client:
             await self._client.aclose()
 
@@ -140,7 +146,11 @@ class TracearrEvents:
     async def _fire(self) -> None:
         await asyncio.sleep(self._debounce_s)
         # Past the debounce: a later stop must not cancel a refresh already under way.
-        self._running, self._pending = asyncio.current_task(), None
+        task = asyncio.current_task()
+        if task is not None:
+            self._running.add(task)
+            task.add_done_callback(self._running.discard)
+        self._pending = None
         try:
             await self._on_stopped()
         except Exception:

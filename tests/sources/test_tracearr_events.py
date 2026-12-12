@@ -188,3 +188,26 @@ async def test_aclose_cancels_pending_debounce(settings: Settings):
         await listener.aclose()
     await asyncio.sleep(0.05)
     assert calls.count == 0
+
+
+async def test_aclose_cancels_every_running_callback(settings: Settings):
+    started, cancelled = [], []
+    release = asyncio.Event()
+
+    async def slow() -> None:
+        started.append(1)
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            cancelled.append(1)
+            raise
+
+    listener = make(settings, slow, debounce_s=0.01)
+    listener._schedule()
+    await asyncio.sleep(0.05)  # the first refresh is under way
+    listener._schedule()
+    await asyncio.sleep(0.05)  # a second one, while the first still runs
+    assert len(started) == 2
+    await listener.aclose()
+    await asyncio.sleep(0)
+    assert len(cancelled) == 2
