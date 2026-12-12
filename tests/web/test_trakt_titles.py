@@ -1,0 +1,210 @@
+import re
+from datetime import UTC, datetime, timedelta
+
+from fastapi.testclient import TestClient
+
+from divanarr.models import ExternalIds, SourceAccount, WatchFact
+from divanarr.trakt.client import Tokens
+
+NOW = datetime.now(UTC)
+TOKENS = Tokens("access-secret-123", "refresh-secret-456", NOW + timedelta(days=30))
+HX = {"HX-Request": "true"}
+
+
+def _fact(kind, title, ids, when, show=None, season=None, episode=None, account="jf-alice"):
+    return WatchFact(
+        account_id=account, kind=kind, title=title, year=None, ids=ids, season=season,
+        episode=episode, watched_at=when, play_count=1, runtime_minutes=None, rating=None,
+        poster=None, show_title=show,
+    )
+
+
+def _seed(client: TestClient, extra: list[WatchFact] | None = None) -> None:
+    state = client.app.state
+    state.repo.upsert_accounts(
+        [SourceAccount("jf-alice", "jellyfin", "alice", "jellyfin", True)], seen_at=NOW
+    )
+    old = NOW - timedelta(days=100)
+    state.repo.replace_facts(
+        "jf-alice",
+        [
+            _fact("movie", "The Matrix", ExternalIds(tmdb=603), NOW - timedelta(hours=3)),
+            _fact("movie", "Amélie", ExternalIds(tmdb=194), old),
+            _fact("movie", "Zodiac", ExternalIds(tmdb=1949), old),
+            _fact("movie", "1917", ExternalIds(tmdb=5), old),
+            _fact("episode", "Pilot", ExternalIds(tvdb=5), NOW - timedelta(days=2),
+                  show="Some Show", season=1, episode=1),
+            _fact("episode", "Pilot", ExternalIds(tvdb=6), old,
+                  show="Old Show", season=1, episode=1),
+            *(extra or []),
+        ],
+    )
+    state.people.sync_new_accounts()
+
+
+def _account(client: TestClient, name: str) -> int:
+    return client.app.state.trakt_store.add_account(name, TOKENS, baseline_at=NOW)
+
+
+def _titles(body: str) -> list[str]:
+    return re.findall(r'<h2 class="[^"]*" data-row-title>([^<]*)</h2>', body)
+
+
+def test_titles_filters_type_unassigned_new_account_letter_search(tclient: TestClient) -> None:
+    _seed(tclient)
+    store = tclient.app.state.trakt_store
+    carol, dave = _account(tclient, "carol"), _account(tclient, "dave")
+    store.set_rule(carol, "show", frozenset({"show|tvdb:5"}), True)
+    store.set_rule(carol, "movie", frozenset({"movie|tmdb:1949"}), False)
+    store.set_rule(dave, "movie", frozenset({"movie|tmdb:1949"}), False)
+
+    def names(query: str = "") -> set[str]:
+        resp = tclient.get("/trakt/titles" + query)
+        assert resp.status_code == 200
+        return set(_titles(resp.text))
+
+    everything = {"The Matrix", "Amélie", "Zodiac", "1917", "Some Show", "Old Show"}
+    assert names() == everything
+    assert names("?type=movie") == {"The Matrix", "Amélie", "Zodiac", "1917"}
+    assert names("?type=show") == {"Some Show", "Old Show"}
+    assert names("?filter=unassigned") == {"Old Show", "Zodiac"}
+    assert names("?filter=new") == {"The Matrix"}
+    assert names(f"?account={carol}") == {"The Matrix", "Amélie", "1917", "Some Show"}
+    assert names(f"?account={dave}") == {"The Matrix", "Amélie", "1917"}
+    assert names("?letter=A") == {"Amélie"}
+    assert names("?letter=%23") == {"1917"}
+    assert names("?q=amelie") == {"Amélie"}
+    assert names("?q=zod&type=movie&filter=unassigned") == {"Zodiac"}
+    assert names("?type=bogus&filter=bogus&account=&letter=%2A") == everything
+    # a disabled account no longer counts as assigning a title
+    store.set_enabled(carol, False)
+    assert names("?filter=unassigned") == {"Old Show", "Zodiac", "Some Show"}
+
+
+def test_titles_unconfigured_is_404(client: TestClient) -> None:
+    assert client.get("/trakt/titles").status_code == 404
+    assert client.post("/trakt/rules", data={}).status_code == 404
+
+
+def test_titles_pages_with_load_more(tclient: TestClient) -> None:
+    many = [
+        _fact("movie", f"Film {n:03d}", ExternalIds(tmdb=1000 + n), NOW - timedelta(days=60))
+        for n in range(120)
+    ]
+    _seed(tclient, many)
+    page1 = tclient.get("/trakt/titles").text
+    assert len(_titles(page1)) == 50
+    assert 'hx-get="/trakt/titles?page=2"' in page1
+    part = tclient.get("/trakt/titles?page=2", headers=HX)
+    assert "<html" not in part.text and len(_titles(part.text)) == 50
+    assert part.headers["vary"] == "HX-Request"
+    last = tclient.get("/trakt/titles?page=3", headers=HX).text
+    assert len(_titles(last)) == 26 and "Load more" not in last
+    # the filters survive in the next-page link
+    filtered = tclient.get("/trakt/titles?type=movie&q=film").text
+    assert "hx-get=\"/trakt/titles?type=movie&amp;q=film&amp;page=2\"" in filtered
+
+
+def test_rule_chip_cycles_and_swaps_row(tclient: TestClient) -> None:
+    _seed(tclient)
+    store = tclient.app.state.trakt_store
+    carol = _account(tclient, "carol")
+    _account(tclient, "dave")
+    page = tclient.get("/trakt/titles?q=matrix").text
+    assert 'data-state="default"' in page and "Default: send" in page
+    form = {"account_id": str(carol), "kind": "movie", "title_id": "movie|tmdb:603"}
+
+    def post() -> str:
+        resp = tclient.post("/trakt/rules", data=form, headers=HX)
+        assert resp.status_code == 200
+        assert "<html" not in resp.text and resp.text.count("<li") == 1  # only that row
+        assert resp.text.count("The Matrix") >= 1
+        return resp.text
+
+    sent = post()
+    assert store.rules(carol) == {("movie", "movie|tmdb:603"): True}
+    carol_chip = re.search(r'data-state="(\w+)"[^>]*>\s*<span[^>]*>carol', sent)
+    assert carol_chip and carol_chip.group(1) == "send"
+    assert sent.count('data-state="default"') == 1  # dave is untouched
+    post()
+    assert store.rules(carol) == {("movie", "movie|tmdb:603"): False}
+    blocked = post()  # block -> default deletes the rule
+    assert store.rules(carol) == {}
+    assert blocked.count('data-state="default"') == 2
+    # a show shows its effective default as block
+    show = tclient.get("/trakt/titles?q=some").text
+    assert "Default: block" in show
+
+
+def test_rule_chip_plain_form_redirects_back(tclient: TestClient) -> None:
+    _seed(tclient)
+    carol = _account(tclient, "carol")
+    form = {"account_id": str(carol), "kind": "movie", "title_id": "movie|tmdb:603",
+            "next": "/trakt/titles?q=matrix"}
+    resp = tclient.post("/trakt/rules", data=form)
+    assert resp.status_code == 303 and resp.headers["location"] == "/trakt/titles?q=matrix"
+    form["next"] = "https://evil.example/"
+    assert tclient.post("/trakt/rules", data=form).headers["location"] == "/trakt/titles"
+
+
+def test_rule_rejects_unknown_account_kind_or_title(tclient: TestClient) -> None:
+    _seed(tclient)
+    carol = _account(tclient, "carol")
+    base = {"account_id": str(carol), "kind": "movie", "title_id": "movie|tmdb:603"}
+    assert tclient.post("/trakt/rules", data={**base, "account_id": "999"}).status_code == 404
+    assert tclient.post("/trakt/rules", data={**base, "title_id": "movie|tmdb:1"}).status_code == 404
+    assert tclient.post("/trakt/rules", data={**base, "kind": "show"}).status_code == 404
+    assert tclient.post("/trakt/rules", data={**base, "kind": "bogus"}).status_code == 404
+    assert tclient.app.state.trakt_store.rules(carol) == {}
+
+
+def test_rule_written_for_all_tokens_of_title(tclient: TestClient) -> None:
+    state = tclient.app.state
+    state.repo.upsert_accounts(
+        [
+            SourceAccount("jf-alice", "jellyfin", "alice", "jellyfin", True),
+            SourceAccount("plex-alice", "plex", "alice", "plex", True),
+        ],
+        seen_at=NOW,
+    )
+    state.repo.replace_facts(
+        "jf-alice", [_fact("movie", "The Matrix", ExternalIds(tmdb=603), NOW)]
+    )
+    state.repo.replace_facts(
+        "plex-alice",
+        [_fact("movie", "The Matrix", ExternalIds(tmdb=603, imdb="tt0133093"), NOW,
+               account="plex-alice")],
+    )
+    state.people.sync_new_accounts()
+    carol = _account(tclient, "carol")
+    page = tclient.get("/trakt/titles").text
+    assert _titles(page) == ["The Matrix"]  # one row for the merged title
+    title_id = re.search(r'name="title_id" value="([^"]+)"', page).group(1)
+    tclient.post("/trakt/rules", data={"account_id": carol, "kind": "movie",
+                                       "title_id": title_id}, headers=HX)
+    both = {("movie", "movie|tmdb:603"): True, ("movie", "movie|imdb:tt0133093"): True}
+    assert state.trakt_store.rules(carol) == both
+    # conflicting tokens read as block (block wins), and the next tap clears every token
+    state.trakt_store.set_rule(carol, "movie", frozenset({"movie|imdb:tt0133093"}), False)
+    assert 'data-state="block"' in tclient.get("/trakt/titles").text
+    tclient.post("/trakt/rules", data={"account_id": carol, "kind": "movie",
+                                       "title_id": title_id}, headers=HX)
+    assert state.trakt_store.rules(carol) == {}
+
+
+def test_titles_page_no_horizontal_overflow_markers(tclient: TestClient) -> None:
+    _seed(tclient)
+    _account(tclient, "carol")
+    body = tclient.get("/trakt/titles").text
+    assert "grid-cols-1" in body
+    assert re.search(r'<li[^>]*class="[^"]*\bmin-w-0\b', body)
+    assert "min-w-0" in body.split("<ul")[1]
+    for field in ('name="q"', 'name="type"', 'name="filter"', 'name="account"', 'name="letter"'):
+        assert field in body
+    assert "<details" in body  # filters sit in a disclosure on mobile
+
+
+def test_titles_page_without_accounts_explains(tclient: TestClient) -> None:
+    _seed(tclient)
+    body = tclient.get("/trakt/titles").text
+    assert "Connect a Trakt account" in body

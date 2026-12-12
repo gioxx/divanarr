@@ -1,16 +1,12 @@
-from collections.abc import Iterator
-from dataclasses import replace
+import re
 from datetime import UTC, datetime, timedelta
 
 import httpx
-import pytest
 import respx
 from fastapi.testclient import TestClient
 
-from divanarr.config import Settings
 from divanarr.models import ExternalIds, SourceAccount, WatchFact
 from divanarr.trakt.client import Tokens
-from divanarr.web.app import create_app
 
 API = "https://trakt.example.local"
 ACCESS = "access-secret-123"
@@ -18,21 +14,6 @@ REFRESH = "refresh-secret-456"
 NOW = datetime.now(UTC)
 TOKENS = Tokens(ACCESS, REFRESH, NOW + timedelta(days=30))
 HX = {"HX-Request": "true"}
-
-
-@pytest.fixture
-def tsettings(settings: Settings) -> Settings:
-    return replace(
-        settings, trakt_client_id="cid", trakt_client_secret="csecret", trakt_api_url=API
-    )
-
-
-@pytest.fixture
-def tclient(tsettings: Settings) -> Iterator[TestClient]:
-    app = create_app(tsettings, sources=[], start_background=False)
-    with TestClient(app, follow_redirects=False) as c:
-        c.cookies.set("lang", "en")
-        yield c
 
 
 def _seed_people(client: TestClient) -> None:
@@ -241,3 +222,103 @@ def test_no_token_in_html(tclient: TestClient) -> None:
     _account(tclient)
     body = tclient.get("/trakt").text
     assert ACCESS not in body and REFRESH not in body
+
+
+def _terminal(resp) -> None:
+    """An end state replaces the whole device card, not just the poll form."""
+    assert resp.status_code == 200
+    assert resp.headers["HX-Retarget"] == "#device-flow"
+    assert resp.headers["HX-Reswap"] == "outerHTML"
+    assert 'hx-post="/trakt/connect"' in resp.text
+    assert 'hx-post="/trakt/connect/poll"' not in resp.text
+
+
+@respx.mock
+def test_connect_carries_the_device_deadline(tclient: TestClient) -> None:
+    respx.post(f"{API}/oauth/device/code").mock(
+        return_value=httpx.Response(
+            200,
+            json={"device_code": "dev-123", "user_code": "ABCD1234",
+                  "verification_url": "https://trakt.example.local/activate",
+                  "expires_in": 600, "interval": 5},
+        )
+    )
+    before = int(datetime.now(UTC).timestamp())
+    resp = tclient.post("/trakt/connect", headers=HX)
+    deadline = int(re.search(r'name="deadline" value="(\d+)"', resp.text).group(1))
+    assert before + 600 <= deadline <= before + 602
+
+
+@respx.mock
+def test_poll_after_the_deadline_is_expired_without_asking_trakt(tclient: TestClient) -> None:
+    route = respx.post(f"{API}/oauth/device/token").mock(return_value=httpx.Response(400))
+    past = int(datetime.now(UTC).timestamp()) - 1
+    resp = tclient.post(
+        "/trakt/connect/poll", data={"device_code": "x", "deadline": str(past)}, headers=HX
+    )
+    _terminal(resp)
+    assert "expired" in resp.text
+    assert route.call_count == 0
+    live = tclient.post(
+        "/trakt/connect/poll",
+        data={"device_code": "x", "deadline": str(past + 3600)}, headers=HX,
+    )
+    assert route.call_count == 1 and 'hx-post="/trakt/connect/poll"' in live.text
+    assert f'name="deadline" value="{past + 3600}"' in live.text  # carried to the next poll
+
+
+@respx.mock
+def test_poll_expired_denied_and_failed_replace_the_card(tclient: TestClient) -> None:
+    route = respx.post(f"{API}/oauth/device/token")
+    for status in (410, 418, 500):
+        route.mock(return_value=httpx.Response(status))
+        _terminal(tclient.post("/trakt/connect/poll", data={"device_code": "x"}, headers=HX))
+    route.mock(return_value=httpx.Response(410))
+    assert "expired" in tclient.post(
+        "/trakt/connect/poll", data={"device_code": "x"}, headers=HX
+    ).text
+
+
+@respx.mock
+def test_poll_slow_down_adds_five_seconds(tclient: TestClient) -> None:
+    respx.post(f"{API}/oauth/device/token").mock(return_value=httpx.Response(429))
+    resp = tclient.post(
+        "/trakt/connect/poll", data={"device_code": "x", "interval": "5"}, headers=HX
+    )
+    assert resp.status_code == 200
+    assert "HX-Retarget" not in resp.headers and "HX-Reswap" not in resp.headers
+    assert 'hx-trigger="every 10s"' in resp.text
+    assert 'name="interval" value="10"' in resp.text
+    assert "role=\"status\"" not in resp.text  # the container already has aria-live
+
+
+def test_poll_unexpected_error_is_a_failed_end_state_and_logs_no_secret(
+    tclient: TestClient, monkeypatch, caplog
+) -> None:
+    async def boom(_code: str):
+        raise RuntimeError("device-code-secret-789")
+
+    monkeypatch.setattr(tclient.app.state.trakt_client, "poll_device", boom)
+    with caplog.at_level("DEBUG"):
+        resp = tclient.post("/trakt/connect/poll", data={"device_code": "x"}, headers=HX)
+    _terminal(resp)
+    assert "Could not reach Trakt" in resp.text
+    assert "device-code-secret-789" not in caplog.text + resp.text
+    assert "RuntimeError" in caplog.text
+
+
+def test_sync_button_label_contains_its_visible_text(tclient: TestClient) -> None:
+    _account(tclient)
+    body = tclient.get("/trakt").text
+    assert 'aria-label="Sync now, carol"' in body
+    tclient.cookies.set("lang", "it")
+    assert 'aria-label="Sincronizza ora, carol"' in tclient.get("/trakt").text
+
+
+def test_people_sheet_on_trakt_shows_its_own_title_and_hint(tclient: TestClient) -> None:
+    _seed_people(tclient)
+    body = tclient.get("/trakt").text
+    assert 'id="people-sheet"' in body
+    assert "Whose watches go to Trakt?" in body
+    assert "Only what the selected people watched is sent." in body
+    assert "Who has to have watched it?" not in body  # not the /all copy

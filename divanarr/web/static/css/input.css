@@ -315,3 +315,29 @@
     @apply select-all break-all text-center font-mono text-3xl font-bold tracking-widest sm:text-4xl;
   }
 }
+
+@layer components {
+  /* Trakt titles and rules, account page */
+  .rule-row {
+    @apply flex min-h-[5.5rem] items-start gap-3 rounded-2xl border border-border bg-surface p-2.5 shadow-sm;
+  }
+  .rule-chip {
+    @apply inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border px-4 text-sm font-semibold transition-colors;
+  }
+  .rule-chip-state {
+    @apply shrink-0 text-xs font-medium;
+  }
+  .rule-chip[data-state="send"] {
+    @apply border-accent bg-accent text-accent-text;
+  }
+  .rule-chip[data-state="block"] {
+    @apply border-danger bg-surface text-danger;
+  }
+  .rule-chip[data-state="default"] {
+    @apply border-dashed border-border bg-surface-2 text-muted;
+  }
+  /* A disclosure below md; from md the script opens it and hides the summary. */
+  .filters[data-inline] > summary {
+    @apply hidden;
+  }
+}

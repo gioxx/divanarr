@@ -1,0 +1,9 @@
+{#- A page of rule rows plus the "Load more" row. Context: rows, more_url, next_url. -#}
+{%- for r in rows %}
+{% include "partials/rule_row.html" %}
+{%- endfor %}
+{%- if more_url %}
+<li class="min-w-0 md:col-span-2">
+  <a href="{{ more_url }}" hx-get="{{ more_url }}" hx-target="closest li" hx-swap="outerHTML" class="btn-secondary w-full">{{ t('trakt.titles.more') }}</a>
+</li>
+{%- endif %}

@@ -410,6 +410,10 @@ class Repo:
                 (key, json.dumps(value)),
             )
 
+    def kv_delete(self, key: str) -> None:
+        with self.transaction():
+            self._conn.execute("DELETE FROM kv WHERE key = ?", (key,))
+
     def record_run(
         self,
         source: str,

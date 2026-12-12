@@ -60,3 +60,46 @@
     });
   });
 })();
+
+// Filter panels (details[data-inline-md]): a disclosure below md, always open from md.
+(function () {
+  "use strict";
+  var wide = window.matchMedia("(min-width: 768px)");
+  function sync() {
+    document.querySelectorAll("details[data-inline-md]").forEach(function (panel) {
+      if (wide.matches) {
+        panel.open = true;
+        panel.setAttribute("data-inline", "");
+      } else {
+        panel.removeAttribute("data-inline");
+      }
+    });
+  }
+  sync();
+  if (wide.addEventListener) wide.addEventListener("change", sync);
+})();
+
+// Backlog preview: check all / uncheck all, and keep the send button's count and state in step.
+(function () {
+  "use strict";
+  function update(form) {
+    var send = document.querySelector("[data-send]");
+    if (!send) return;
+    var n = form.querySelectorAll('input[name="keep"]:checked').length;
+    var template = send.getAttribute(n === 1 ? "data-one" : "data-other");
+    send.textContent = template.replace("{n}", n);
+    send.disabled = n === 0;
+  }
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-check-all]");
+    if (!button) return;
+    var form = button.closest("[data-backlog-form]");
+    var on = button.getAttribute("data-check-all") === "1";
+    form.querySelectorAll('input[name="keep"]').forEach(function (box) { box.checked = on; });
+    update(form);
+  });
+  document.addEventListener("change", function (event) {
+    var form = event.target.closest && event.target.closest("[data-backlog-form]");
+    if (form) update(form);
+  });
+})();

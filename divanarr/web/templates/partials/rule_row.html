@@ -1,0 +1,27 @@
+{#- One title and its per-account rule chips. Context: r (a row view), next_url.
+    A tap on a chip posts the account and the title; the response swaps this <li> only. -#}
+{%- from "partials/poster_card.html" import poster_src with context -%}
+<li id="row-{{ r.dom_id }}" class="rule-row min-w-0">
+  <span class="history-thumb"><img src="{{ poster_src(r.poster) }}" alt="" width="56" height="84" loading="lazy" decoding="async" class="h-full w-full object-cover"></span>
+  <div class="min-w-0 flex-1">
+    <h2 class="line-clamp-2 break-words text-[15px] font-semibold leading-snug" data-row-title>{{ r.title }}</h2>
+    <p class="mt-0.5 text-xs text-muted">{{ t('trakt.kind.' ~ r.kind) }}{% if r.year %} · {{ r.year }}{% endif %}</p>
+    {%- if r.chips %}
+    <div class="mt-2 flex flex-wrap gap-2">
+      {%- for c in r.chips %}
+      <form method="post" action="/trakt/rules" hx-post="/trakt/rules" hx-target="closest li" hx-swap="outerHTML" class="contents">
+        <input type="hidden" name="account_id" value="{{ c.account_id }}">
+        <input type="hidden" name="kind" value="{{ r.kind }}">
+        <input type="hidden" name="title_id" value="{{ r.title_id }}">
+        <input type="hidden" name="next" value="{{ next_url }}">
+        <button type="submit" id="chip-{{ r.dom_id }}-{{ c.account_id }}" class="rule-chip" data-state="{{ c.state }}" title="{{ t('trakt.rule.change') }}">
+          <span class="min-w-0 truncate">{{ c.username }}</span>
+          <span class="rule-chip-state">{{ t('trakt.rule.send') if c.state == 'send' else t('trakt.rule.block') if c.state == 'block' else t('trakt.rule.default_send') if c.sends else t('trakt.rule.default_block') }}</span>
+          <span class="sr-only">{{ t('trakt.rule.change') }}</span>
+        </button>
+      </form>
+      {%- endfor %}
+    </div>
+    {%- endif %}
+  </div>
+</li>

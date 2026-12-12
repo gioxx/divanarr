@@ -1,0 +1,59 @@
+{#- Backlog section of an account. Context: a (id, username), preview (None or at, items),
+    stale, message_key, message_args. Swapped whole into #backlog. -#}
+{%- from "_icons.html" import icon -%}
+{%- macro dismiss_form(a) -%}
+<form method="post" action="/trakt/{{ a.id }}/backlog/dismiss" hx-post="/trakt/{{ a.id }}/backlog/dismiss"
+      hx-target="#backlog" hx-swap="outerHTML" hx-confirm="{{ t('trakt.backlog.dismiss_confirm') }}" class="flex flex-1 md:flex-none">
+  <button type="submit" class="btn-secondary">{{ t('trakt.backlog.dismiss') }}</button>
+</form>
+{%- endmacro -%}
+<section id="backlog" class="card mt-6" aria-labelledby="backlog-title">
+  <h2 id="backlog-title" class="card-title">{{ t('trakt.backlog.title') }}</h2>
+  <p class="mt-1 text-sm text-muted">{{ t('trakt.backlog.intro') }}</p>
+  {%- if message_key %}
+  <p role="alert" class="mt-3 flex items-start gap-2 break-words text-sm font-semibold text-danger">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}<span>{{ t(message_key, **message_args) }}</span></p>
+  {%- elif stale %}
+  <p role="alert" class="mt-3 flex items-start gap-2 text-sm font-semibold text-danger">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}<span>{{ t('trakt.backlog.stale') }}</span></p>
+  {%- endif %}
+
+  {%- if preview is none %}
+  <div class="mt-3 flex flex-wrap gap-2">
+    <form method="post" action="/trakt/{{ a.id }}/backlog/preview" hx-post="/trakt/{{ a.id }}/backlog/preview"
+          hx-target="#backlog" hx-swap="outerHTML" class="flex flex-1 md:flex-none">
+      <button type="submit" class="btn-primary">{{ icon("refresh", "mr-2 h-4 w-4") }}{{ t('trakt.backlog.prepare') }}</button>
+    </form>
+    {{ dismiss_form(a) }}
+  </div>
+  {%- elif not preview["items"] %}
+  <p class="mt-3 text-sm">{{ t('trakt.backlog.empty') }}</p>
+  <div class="mt-3 flex">{{ dismiss_form(a) }}</div>
+  {%- else %}
+  {%- set n = preview["items"] | length %}
+  <form id="backlog-form" method="post" action="/trakt/{{ a.id }}/backlog/send" hx-post="/trakt/{{ a.id }}/backlog/send"
+        hx-target="#backlog" hx-swap="outerHTML" hx-confirm="{{ t('trakt.backlog.send_confirm', user=a.username) }}" data-backlog-form>
+    <p class="mt-3 text-xs text-muted">{{ t('trakt.backlog.prepared', when=ago(preview["at"])) }}</p>
+    <div class="mt-2 flex gap-2">
+      <button type="button" class="btn-secondary" data-check-all="1">{{ t('trakt.backlog.check_all') }}</button>
+      <button type="button" class="btn-secondary" data-check-all="0">{{ t('trakt.backlog.uncheck_all') }}</button>
+    </div>
+    <ul class="mt-3 max-h-[28rem] divide-y divide-border overflow-y-auto overscroll-contain rounded-xl border border-border" aria-label="{{ t('trakt.backlog.list') }}">
+      {%- for i in preview["items"] %}
+      <li class="min-w-0">
+        <label class="person-row !rounded-none py-2">
+          <input type="checkbox" name="keep" value="{{ i.index }}" checked class="h-5 w-5 shrink-0 accent-accent">
+          <span class="min-w-0 flex-1">
+            <span class="block break-words text-sm font-medium">{{ i.title }}</span>
+            <span class="block text-xs text-muted">{{ fdate(i.when) }}</span>
+          </span>
+        </label>
+      </li>
+      {%- endfor %}
+    </ul>
+  </form>
+  <div class="mt-3 flex flex-wrap gap-2">
+    <button type="submit" form="backlog-form" class="btn-primary disabled:opacity-60" data-send
+            data-one="{{ t('trakt.backlog.send_one') }}" data-other="{{ t('trakt.backlog.send_other') }}">{{ t('trakt.backlog.send_one' if n == 1 else 'trakt.backlog.send_other', n=n) }}</button>
+    {{ dismiss_form(a) }}
+  </div>
+  {%- endif %}
+</section>

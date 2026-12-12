@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('trakt.titles.title') }} · {{ t('app.title') }}{% endblock %}
+{%- macro select(id, name, label, options, current) %}
+<div class="min-w-0">
+  <label for="{{ id }}" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted">{{ label }}</label>
+  <div class="select-box">
+    <select id="{{ id }}" name="{{ name }}" class="select-input">
+      {%- for value, text in options %}
+      <option value="{{ value }}"{% if value | string == current | string %} selected{% endif %}>{{ text }}</option>
+      {%- endfor %}
+    </select>
+    <span class="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 -rotate-90 text-muted">{{ icon("back", "h-4 w-4") }}</span>
+  </div>
+</div>
+{%- endmacro %}
+{% block content %}
+<a href="/trakt" class="back-link">{{ icon("back", "h-4 w-4") }}{{ t('trakt.titles.back') }}</a>
+<h1 class="mt-1 min-w-0 text-2xl font-semibold tracking-tight sm:text-3xl">{{ t('trakt.titles.title') }}</h1>
+<p class="mt-1 text-sm text-muted">{{ t('trakt.titles.intro') }}</p>
+
+<form method="get" action="/trakt/titles" role="search" class="mt-4">
+  <label for="q" class="sr-only">{{ t('trakt.titles.search.label') }}</label>
+  <div class="search-box">
+    <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted">{{ icon("search") }}</span>
+    <input type="search" id="q" name="q" value="{{ q }}" autocomplete="off" enterkeyhint="search"
+           placeholder="{{ t('trakt.titles.search.placeholder') }}" class="search-input">
+  </div>
+  <details class="disclosure filters mt-3" data-inline-md{% if active %} open{% endif %}>
+    <summary class="disclosure-summary">
+      <span>{{ t('trakt.titles.filters_active', n=active) if active else t('trakt.titles.filters') }}</span>
+      <span class="disclosure-caret">{{ icon("back", "h-4 w-4 -rotate-90") }}</span>
+    </summary>
+    <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {{ select("f-type", "type", t('trakt.titles.type'),
+                [("all", t('trakt.titles.type.all')), ("movie", t('trakt.titles.type.movie')), ("show", t('trakt.titles.type.show'))], kind) }}
+      {{ select("f-filter", "filter", t('trakt.titles.filter'),
+                [("all", t('trakt.titles.filter.all')), ("unassigned", t('trakt.titles.filter.unassigned')), ("new", t('trakt.titles.filter.new'))], mode) }}
+      {{ select("f-account", "account", t('trakt.titles.account'),
+                [("", t('trakt.titles.account.all'))] + account_options, account_id or "") }}
+      {{ select("f-letter", "letter", t('trakt.titles.letter'),
+                [("", t('trakt.titles.letter.all'))] + letter_options, letter) }}
+    </div>
+    <div class="mt-3 flex gap-2">
+      <button type="submit" class="btn-primary">{{ t('trakt.titles.apply') }}</button>
+      <a href="/trakt/titles" class="btn-secondary">{{ t('trakt.titles.reset') }}</a>
+    </div>
+  </details>
+  <noscript><button type="submit" class="btn-secondary mt-2">{{ t('trakt.titles.apply') }}</button></noscript>
+</form>
+
+<p class="mt-4 text-sm text-muted" aria-live="polite">{{ t('trakt.titles.count_one' if total == 1 else 'trakt.titles.count_other', n=total) }}</p>
+{%- if not accounts %}
+<p class="mt-2 text-sm"><a href="/trakt" class="font-semibold text-accent underline">{{ t('trakt.titles.no_accounts') }}</a></p>
+{%- endif %}
+{%- if rows %}
+<ul id="rules" class="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2 md:gap-3">
+  {% include "partials/rule_rows.html" %}
+</ul>
+{%- else %}
+<div class="empty-state mt-3">
+  <span class="empty-icon">{{ icon("search", "h-7 w-7") }}</span>
+  <p>{{ t('trakt.titles.none') }}</p>
+</div>
+{%- endif %}
+{% endblock %}

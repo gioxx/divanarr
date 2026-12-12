@@ -1,16 +1,17 @@
 {#- Device-flow states. state: "code" (the card), "poll" (just the poll form), or an end state
-    ("expired", "denied", "failed") with a retry. Context: device_code, user_code, url, interval. -#}
+    ("expired", "denied", "failed") with a retry. Context: device_code, user_code, url, interval, deadline (unix seconds). -#}
 {%- from "_icons.html" import icon -%}
-{%- macro poll_form(device_code, interval) -%}
+{%- macro poll_form(device_code, interval, deadline) -%}
 <form id="device-poll" hx-post="/trakt/connect/poll" hx-trigger="every {{ interval }}s" hx-target="#device-poll" hx-swap="outerHTML"
-      class="mt-4 flex items-center justify-center gap-2 text-sm text-muted" role="status">
+      class="mt-4 flex items-center justify-center gap-2 text-sm text-muted">
   <input type="hidden" name="device_code" value="{{ device_code }}">
   <input type="hidden" name="interval" value="{{ interval }}">
+  <input type="hidden" name="deadline" value="{{ deadline }}">
   {{ icon("spinner", "h-4 w-4 motion-safe:animate-spin text-accent") }}<span>{{ t('trakt.connect.waiting') }}</span>
 </form>
 {%- endmacro -%}
 {%- if state == "poll" -%}
-{{ poll_form(device_code, interval) }}
+{{ poll_form(device_code, interval, deadline) }}
 {%- else -%}
 <div id="device-flow" class="mt-4" aria-live="polite">
   {%- if state == "code" %}
@@ -25,7 +26,7 @@
         {{ icon("copy", "mr-2 h-4 w-4") }}<span>{{ t('trakt.connect.copy') }}</span>
       </button>
     </div>
-    {{ poll_form(device_code, interval) }}
+    {{ poll_form(device_code, interval, deadline) }}
   </section>
   {%- else %}
   <div role="alert" class="flex flex-col gap-3 rounded-2xl border border-danger bg-surface p-4">

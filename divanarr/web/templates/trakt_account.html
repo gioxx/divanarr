@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ a.username }} · {{ t('trakt.title') }} · {{ t('app.title') }}{% endblock %}
+{% block content %}
+<a href="/trakt" class="back-link">{{ icon("back", "h-4 w-4") }}{{ t('trakt.account.back') }}</a>
+<h1 class="mt-1 min-w-0 break-words text-2xl font-semibold tracking-tight sm:text-3xl">{{ a.username }}</h1>
+
+<section class="card mt-4" aria-labelledby="receives-title">
+  <h2 id="receives-title" class="card-title">{{ t('trakt.account.receives') }}</h2>
+  <p class="mt-1 text-sm text-muted">{{ t('trakt.titles.count_one' if receiving == 1 else 'trakt.titles.count_other', n=receiving) }}</p>
+  <div class="mt-3 flex">
+    <a href="{{ titles_url }}" class="btn-secondary">{{ t('trakt.account.receives_link') }}</a>
+  </div>
+</section>
+
+{%- if a.backlog_pending %}
+{% include "partials/backlog.html" %}
+{%- endif %}
+
+<section class="mt-8" aria-labelledby="runs-title">
+  <h2 id="runs-title" class="text-lg font-semibold tracking-tight">{{ t('trakt.account.runs') }}</h2>
+  {%- if runs %}
+  <ul class="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+    {%- for r in runs %}
+    <li class="card min-w-0" data-run="{{ r.id }}">
+      <p class="text-sm font-semibold"><time>{{ ago(r.when) }}</time></p>
+      {%- if r.ok %}
+      <p class="mt-1 text-sm">
+        {{ t('trakt.run.movies_one' if r.sent_movies == 1 else 'trakt.run.movies_other', n=r.sent_movies) }}
+        · {{ t('trakt.run.episodes_one' if r.sent_episodes == 1 else 'trakt.run.episodes_other', n=r.sent_episodes) }}
+      </p>
+      {%- else %}
+      <p class="mt-1 flex items-start gap-1.5 break-words text-sm font-semibold text-danger">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}<span>{{ t('trakt.run.error', error=r.error) }}</span></p>
+      {%- endif %}
+      {%- for reason, names in r.groups.items() %}
+      <details class="disclosure mt-2">
+        <summary class="disclosure-summary">
+          <span>{{ t('trakt.skip.group', reason=t('trakt.skip.' ~ reason), n=names | length) }}</span>
+          <span class="disclosure-caret">{{ icon("back", "h-4 w-4 -rotate-90") }}</span>
+        </summary>
+        <ul class="mt-2 max-h-72 divide-y divide-border overflow-y-auto overscroll-contain rounded-xl border border-border">
+          {%- for name in names %}
+          <li class="break-words px-3 py-2.5 text-sm">{{ name }}</li>
+          {%- endfor %}
+        </ul>
+      </details>
+      {%- endfor %}
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- else %}
+  <p class="mt-3 text-sm text-muted">{{ t('trakt.account.runs_none') }}</p>
+  {%- endif %}
+</section>
+{% endblock %}

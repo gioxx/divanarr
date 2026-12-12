@@ -1,0 +1,273 @@
+import json
+import re
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+import respx
+from fastapi.testclient import TestClient
+
+from divanarr.models import ExternalIds, SourceAccount, WatchFact
+from divanarr.trakt.client import Tokens
+
+API = "https://trakt.example.local"
+NOW = datetime.now(UTC)
+TOKENS = Tokens("access-secret-123", "refresh-secret-456", NOW + timedelta(days=30))
+HX = {"HX-Request": "true"}
+
+
+def _movie(title, tmdb, when):
+    return WatchFact(
+        account_id="jf-alice", kind="movie", title=title, year=2000, ids=ExternalIds(tmdb=tmdb),
+        season=None, episode=None, watched_at=when, play_count=1, runtime_minutes=None,
+        rating=None, poster=None, show_title=None,
+    )
+
+
+def _episode(tvdb, season, ep, when):
+    return WatchFact(
+        account_id="jf-alice", kind="episode", title=f"Ep {ep}", year=None,
+        ids=ExternalIds(tvdb=tvdb), season=season, episode=ep, watched_at=when, play_count=1,
+        runtime_minutes=None, rating=None, poster=None, show_title="Some Show",
+    )
+
+
+def _seed(client: TestClient) -> None:
+    state = client.app.state
+    state.repo.upsert_accounts(
+        [SourceAccount("jf-alice", "jellyfin", "alice", "jellyfin", True)], seen_at=NOW
+    )
+    old = NOW - timedelta(days=100)
+    state.repo.replace_facts(
+        "jf-alice",
+        [
+            _movie("Heat", 949, old),
+            _movie("Alien", 348, old + timedelta(days=1)),
+            _movie("Brazil", 68, old + timedelta(days=2)),
+            _episode(5, 1, 2, old + timedelta(days=3)),
+        ],
+    )
+    state.people.sync_new_accounts()
+
+
+@pytest.fixture
+def router():
+    with respx.mock(assert_all_called=False) as mock:
+        yield mock
+
+
+def _pending(client: TestClient, name: str = "carol") -> int:
+    store = client.app.state.trakt_store
+    acc = store.add_account(name, TOKENS, baseline_at=NOW)
+    store.set_backlog_state(acc, "pending")
+    store.set_rule(acc, "show", frozenset({"show|tvdb:5"}), True)  # shows default to block
+    return acc
+
+
+def _mock_trakt_history(router: respx.MockRouter) -> None:
+    router.get(f"{API}/sync/history/movies").mock(return_value=httpx.Response(200, json=[]))
+    router.get(f"{API}/sync/history/episodes").mock(return_value=httpx.Response(200, json=[]))
+
+
+def _items(client: TestClient, acc: int) -> list[dict]:
+    return client.app.state.repo.kv_get(f"trakt.backlog.{acc}", {}).get("items", [])
+
+
+def test_account_page_shows_runs_and_skipped_reasons(tclient: TestClient) -> None:
+    _seed(tclient)
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)
+    skipped = [["Zodiac", "rule"], ["Alien", "rule"], ["Mystery", "no_ids"],
+               ["<b>Tricky</b>", "before_baseline"]]
+    store.record_run(acc, True, 3, 5, json.dumps(skipped), None)
+    store.record_run(acc, False, 0, 0, "[]", "auth:401")
+    body = tclient.get(f"/trakt/{acc}").text
+    assert "carol" in body
+    assert "3 movies" in body and "5 episodes" in body
+    assert "auth:401" in body
+    assert "Zodiac" in body and "Alien" in body and "Mystery" in body
+    assert "&lt;b&gt;Tricky&lt;/b&gt;" in body and "<b>Tricky</b>" not in body
+    # grouped by reason: the two rule skips sit under one heading with their count
+    assert re.search(r"Blocked by a rule[^<]*\(2\)", body)
+    assert "No ids" in body
+    assert "Before the baseline" in body
+    assert "access-secret-123" not in body and "refresh-secret-456" not in body
+    assert tclient.get("/trakt/999").status_code == 404
+
+
+def test_account_page_lists_only_the_last_ten_runs(tclient: TestClient) -> None:
+    acc = tclient.app.state.trakt_store.add_account("carol", TOKENS, baseline_at=NOW)
+    for n in range(12):
+        tclient.app.state.trakt_store.record_run(acc, True, n, 0, "[]", None)
+    body = tclient.get(f"/trakt/{acc}").text
+    assert body.count('data-run="') == 10
+
+
+def test_account_page_counts_what_it_receives(tclient: TestClient) -> None:
+    _seed(tclient)
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)
+    store.set_rule(acc, "movie", frozenset({"movie|tmdb:68"}), False)
+    body = tclient.get(f"/trakt/{acc}").text
+    assert f'href="/trakt/titles?account={acc}"' in body
+    assert "2 titles" in body  # Heat and Alien; Brazil blocked, the show defaults to block
+    store.set_rule(acc, "show", frozenset({"show|tvdb:5"}), True)
+    assert "3 titles" in tclient.get(f"/trakt/{acc}").text
+
+
+def test_backlog_section_only_while_pending(tclient: TestClient) -> None:
+    _seed(tclient)
+    store = tclient.app.state.trakt_store
+    done = store.add_account("dave", TOKENS, baseline_at=NOW)
+    assert "backlog/preview" not in tclient.get(f"/trakt/{done}").text
+    acc = _pending(tclient)
+    body = tclient.get(f"/trakt/{acc}").text
+    assert f'hx-post="/trakt/{acc}/backlog/preview"' in body
+    assert f'action="/trakt/{acc}/backlog/preview"' in body
+
+
+def test_backlog_preview_then_send_with_exclusions(tclient: TestClient, router: respx.MockRouter) -> None:
+    _seed(tclient)
+    store = tclient.app.state.trakt_store
+    acc = _pending(tclient)
+    _mock_trakt_history(router)
+    post = router.post(f"{API}/sync/history").mock(
+        return_value=httpx.Response(200, json={"added": {"movies": 2, "episodes": 0},
+                                               "not_found": {}})
+    )
+    resp = tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
+    assert resp.status_code == 200 and "<html" not in resp.text
+    items = _items(tclient, acc)
+    assert [i["title"] for i in items] == ["Heat", "Alien", "Brazil", "Some Show S01E02"]
+    stored = tclient.app.state.repo.kv_get(f"trakt.backlog.{acc}", {})
+    assert set(stored) == {"at", "items"} and stored["at"]
+    assert set(items[0]) == {"key", "title", "kind", "watched_at"}
+    assert items[0]["key"] == sorted(items[0]["key"]) and items[0]["kind"] == "movie"
+    assert any(k.startswith("s1e2") for k in items[3]["key"])
+    # one checkbox per title, all checked, the value is the item index
+    boxes = re.findall(r'<input type="checkbox" name="keep" value="(\d+)" checked', resp.text)
+    assert boxes == ["0", "1", "2", "3"]
+    assert "Heat" in resp.text and "Send 4 titles" in resp.text
+    assert "hx-confirm" in resp.text and f'action="/trakt/{acc}/backlog/send"' in resp.text
+
+    # keep Heat and Alien, uncheck Brazil and the episode
+    sent = tclient.post(f"/trakt/{acc}/backlog/send", data={"keep": ["0", "1"]}, headers=HX)
+    assert sent.status_code == 200 and sent.headers["HX-Refresh"] == "true"
+    body = json.loads(post.calls[0].request.content)
+    assert sorted(m["ids"]["tmdb"] for m in body["movies"]) == [348, 949]
+    assert "shows" not in body
+    assert tclient.app.state.repo.kv_get(f"trakt.backlog.{acc}", None) is None
+    assert store.get_account(acc).backlog_state == "done"
+    ledger = {frozenset(e.tokens): e for e in store.sent_for(acc)}
+    assert len(ledger) == 4  # the excluded ones are remembered, never proposed again
+    assert "backlog/preview" not in tclient.get(f"/trakt/{acc}").text
+
+
+def test_backlog_send_without_javascript_redirects(tclient: TestClient, router: respx.MockRouter) -> None:
+    _seed(tclient)
+    acc = _pending(tclient)
+    _mock_trakt_history(router)
+    router.post(f"{API}/sync/history").mock(
+        return_value=httpx.Response(200, json={"added": {}, "not_found": {}})
+    )
+    plain = tclient.post(f"/trakt/{acc}/backlog/preview")
+    assert plain.status_code == 303 and plain.headers["location"] == f"/trakt/{acc}"
+    assert "Send 4 titles" in tclient.get(f"/trakt/{acc}").text
+    sent = tclient.post(f"/trakt/{acc}/backlog/send", data={"keep": ["0", "1", "2", "3"]})
+    assert sent.status_code == 303 and sent.headers["location"] == f"/trakt/{acc}"
+
+
+def test_backlog_send_refuses_stale_preview(tclient: TestClient, router: respx.MockRouter) -> None:
+    _seed(tclient)
+    store = tclient.app.state.trakt_store
+    acc = _pending(tclient)
+    _mock_trakt_history(router)
+    post = router.post(f"{API}/sync/history").mock(return_value=httpx.Response(200, json={}))
+    tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
+    repo = tclient.app.state.repo
+    stored = repo.kv_get(f"trakt.backlog.{acc}", {})
+    stored["at"] = (datetime.now(UTC) - timedelta(hours=1, minutes=1)).isoformat()
+    repo.kv_set(f"trakt.backlog.{acc}", stored)
+    resp = tclient.post(f"/trakt/{acc}/backlog/send", data={"keep": ["0"]}, headers=HX)
+    assert resp.status_code == 200 and "HX-Refresh" not in resp.headers
+    assert "Prepare the preview again" in resp.text
+    assert post.call_count == 0
+    assert store.sent_for(acc) == [] and store.get_account(acc).backlog_state == "pending"
+    # no preview at all is refused the same way
+    repo.kv_delete(f"trakt.backlog.{acc}")
+    again = tclient.post(f"/trakt/{acc}/backlog/send", data={"keep": ["0"]}, headers=HX)
+    assert "Prepare the preview again" in again.text and post.call_count == 0
+    # a stale preview never offers its checkboxes
+    assert 'name="keep"' not in again.text
+
+
+def test_backlog_send_needs_at_least_one_kept_title(tclient: TestClient, router: respx.MockRouter) -> None:
+    _seed(tclient)
+    acc = _pending(tclient)
+    _mock_trakt_history(router)
+    post = router.post(f"{API}/sync/history").mock(return_value=httpx.Response(200, json={}))
+    tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
+    resp = tclient.post(f"/trakt/{acc}/backlog/send", data={}, headers=HX)
+    assert "Select at least one title" in resp.text and post.call_count == 0
+    assert len(_items(tclient, acc)) == 4  # the preview is still there
+    junk = tclient.post(f"/trakt/{acc}/backlog/send", data={"keep": ["99", "x"]}, headers=HX)
+    assert "Select at least one title" in junk.text
+
+
+def test_backlog_dismiss_excludes_everything(tclient: TestClient, router: respx.MockRouter) -> None:
+    _seed(tclient)
+    store = tclient.app.state.trakt_store
+    acc = _pending(tclient)
+    _mock_trakt_history(router)
+    post = router.post(f"{API}/sync/history").mock(return_value=httpx.Response(200, json={}))
+    tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
+    resp = tclient.post(f"/trakt/{acc}/backlog/dismiss", headers=HX)
+    assert resp.headers["HX-Refresh"] == "true"
+    assert post.call_count == 0
+    assert store.get_account(acc).backlog_state == "done"
+    assert tclient.app.state.repo.kv_get(f"trakt.backlog.{acc}", None) is None
+    assert len(store.sent_for(acc)) == 4
+
+
+def test_backlog_dismiss_without_preview_prepares_one_first(tclient: TestClient, router: respx.MockRouter) -> None:
+    _seed(tclient)
+    store = tclient.app.state.trakt_store
+    acc = _pending(tclient)
+    _mock_trakt_history(router)
+    post = router.post(f"{API}/sync/history").mock(return_value=httpx.Response(200, json={}))
+    resp = tclient.post(f"/trakt/{acc}/backlog/dismiss")
+    assert resp.status_code == 303
+    assert store.get_account(acc).backlog_state == "done" and post.call_count == 0
+
+
+def test_backlog_preview_error_shows_message_and_writes_nothing(tclient: TestClient, router: respx.MockRouter) -> None:
+    _seed(tclient)
+    store = tclient.app.state.trakt_store
+    acc = _pending(tclient)
+    pages = {"x-pagination-page-count": "51"}
+    router.get(f"{API}/sync/history/movies").mock(
+        return_value=httpx.Response(200, json=[], headers=pages)
+    )
+    resp = tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
+    assert resp.status_code == 200
+    assert "too large" in resp.text
+    assert "refresh-secret-456" not in resp.text and "access-secret-123" not in resp.text
+    assert tclient.app.state.repo.kv_get(f"trakt.backlog.{acc}", None) is None
+    assert store.sent_for(acc) == []
+    assert f'hx-post="/trakt/{acc}/backlog/preview"' in resp.text  # can retry
+    # other kinds read differently
+    router.get(f"{API}/sync/history/movies").mock(return_value=httpx.Response(401))
+    auth = tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
+    assert "too large" not in auth.text and "Trakt" in auth.text
+    router.get(f"{API}/sync/history/movies").mock(return_value=httpx.Response(500))
+    server = tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX)
+    assert "Trakt" in server.text and "too large" not in server.text
+
+
+def test_backlog_routes_404_for_unknown_account_and_unconfigured(
+    tclient: TestClient, client: TestClient
+) -> None:
+    for action in ("preview", "send", "dismiss"):
+        assert tclient.post(f"/trakt/999/backlog/{action}").status_code == 404
+        assert client.post(f"/trakt/1/backlog/{action}").status_code == 404
+    assert client.get("/trakt/1").status_code == 404

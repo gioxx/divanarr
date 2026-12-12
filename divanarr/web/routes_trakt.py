@@ -3,25 +3,49 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
+import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Form, HTTPException, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Form, HTTPException, Query, Request, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
 
-from divanarr.db import _parse_utc
+from divanarr.db import _parse_utc, _utc_iso
 from divanarr.trakt.client import TraktError, Tokens
+from divanarr.trakt.planner import display_name
 from divanarr.trakt.store import TraktAccount
-from divanarr.trakt.sync import source_data
+from divanarr.trakt.sync import backlog_key, source_data
+from divanarr.trakt.titles import (
+    RuleTitle,
+    filter_titles,
+    list_titles,
+    receives,
+    rule_state,
+    tokens_of,
+)
 from divanarr.web.deps import is_htmx, render
 
 router = APIRouter(prefix="/trakt")
+logger = logging.getLogger("divanarr.web.trakt")
 
 RECENT_LIMIT = 20
 DEFAULT_INTERVAL = 5
+DEFAULT_EXPIRES = 600
 SLOW_DOWN_STEP = 5
 _EPOCH = datetime.min.replace(tzinfo=UTC)
+PAGE_SIZE = 50
+TYPES = ("all", "movie", "show")
+MODES = ("all", "unassigned", "new")
+LETTERS = [*"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "#"]
+TITLES_URL = "/trakt/titles"
+RUN_LIMIT = 10
+BACKLOG_MAX_AGE = timedelta(hours=1)
+# default -> send -> block -> default; None deletes the rule.
+NEXT_RULE: dict[str, bool | None] = {"default": True, "send": False, "block": None}
 
 
 @dataclass
@@ -161,6 +185,7 @@ async def connect(request: Request) -> Response:
             "user_code": str(started["user_code"]),
             "url": str(started["verification_url"]),
             "interval": max(int(started.get("interval", DEFAULT_INTERVAL)), 1),
+            "deadline": int(time.time()) + max(int(started.get("expires_in", DEFAULT_EXPIRES)), 1),
         }
     except (TraktError, KeyError, TypeError, ValueError):
         return render(request, "partials/device_flow.html", state="failed")
@@ -180,16 +205,22 @@ async def connect_poll(
     request: Request,
     device_code: Annotated[str, Form()] = "",
     interval: Annotated[int, Form()] = DEFAULT_INTERVAL,
+    deadline: Annotated[int, Form()] = 0,
 ) -> Response:
     _require_trakt(request)
     state = request.app.state
     interval = min(max(interval, 1), 60)
+    # The code dies at its deadline; past it there is nothing left to ask Trakt.
+    if deadline and time.time() > deadline:
+        return _device_end(request, "expired")
     try:
         result = await state.trakt_client.poll_device(device_code)
         if isinstance(result, Tokens):
             await _save_account(request, result)
             return _done(request)
-    except TraktError:
+    except Exception as exc:
+        # Only the type is logged: a message could carry the device code or a token.
+        logger.warning("Trakt device poll failed: %s", type(exc).__name__)
         return _device_end(request, "failed")
     if result in ("expired", "denied"):
         return _device_end(request, result)
@@ -197,7 +228,7 @@ async def connect_poll(
         interval += SLOW_DOWN_STEP
     return render(
         request, "partials/device_flow.html", state="poll",
-        device_code=device_code, interval=interval,
+        device_code=device_code, interval=interval, deadline=deadline,
     )
 
 
@@ -236,3 +267,290 @@ def delete(request: Request, account_id: int) -> Response:
     _account_or_404(request, account_id)
     request.app.state.trakt_store.delete_account(account_id)
     return _done(request)
+
+
+def _titles(request: Request) -> list[RuleTitle]:
+    state = request.app.state
+    facts, plays, account_sources = source_data(state.repo, state.trakt_store, state.people)
+    return list_titles(facts, plays, account_sources)
+
+
+def _row_view(
+    title: RuleTitle, accounts: list[TraktAccount], rules: dict[int, dict[tuple[str, str], bool]]
+) -> dict[str, Any]:
+    chips = []
+    for a in accounts:
+        state = rule_state(title.kind, title.tokens, rules[a.id])
+        chips.append(
+            {
+                "account_id": a.id,
+                "username": a.username,
+                "state": state,
+                "sends": receives(title.kind, title.tokens, rules[a.id]),
+            }
+        )
+    return {
+        "title_id": title.title_id,
+        "dom_id": re.sub(r"\W", "-", f"{title.kind}-{title.title_id}"),
+        "kind": title.kind,
+        "title": title.title,
+        "year": title.year,
+        "poster": title.poster,
+        "chips": chips,
+    }
+
+
+def _all_rules(request: Request, accounts: list[TraktAccount]) -> dict[int, dict]:
+    return {a.id: request.app.state.trakt_store.rules(a.id) for a in accounts}
+
+
+@router.get("/titles", response_model=None)
+def titles_page(
+    request: Request,
+    kind: Annotated[str, Query(alias="type")] = "all",
+    mode: Annotated[str, Query(alias="filter")] = "all",
+    account: str = "",
+    letter: str = "",
+    q: str = "",
+    page: int = 1,
+) -> Response:
+    _require_trakt(request)
+    store = request.app.state.trakt_store
+    accounts = store.list_accounts()
+    kind = kind if kind in TYPES else "all"
+    mode = mode if mode in MODES else "all"
+    account_id = int(account) if account.isdigit() else None
+    if account_id not in {a.id for a in accounts}:
+        account_id = None
+    letter = letter if letter in LETTERS else ""
+    q = q.strip()
+    page = max(page, 1)
+    rules = _all_rules(request, accounts)
+    found = filter_titles(
+        _titles(request), kind=kind, mode=mode, account_id=account_id, letter=letter, q=q,
+        rules=rules, enabled={a.id for a in accounts if a.enabled}, now=datetime.now(UTC),
+    )
+    shown = found[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
+    params = {
+        "type": kind if kind != "all" else "",
+        "filter": mode if mode != "all" else "",
+        "account": account_id or "",
+        "letter": letter,
+        "q": q,
+    }
+    params = {k: v for k, v in params.items() if v != ""}
+    query = urlencode(params)
+    more = None
+    if page * PAGE_SIZE < len(found):
+        more = f"{TITLES_URL}?" + urlencode({**params, "page": page + 1})
+    ctx = {
+        "rows": [_row_view(t, accounts, rules) for t in shown],
+        "more_url": more,
+        "next_url": TITLES_URL + (f"?{query}" if query else ""),
+    }
+    partial = is_htmx(request) and request.headers.get("hx-history-restore-request") != "true"
+    if partial:
+        response: HTMLResponse = render(request, "partials/rule_rows.html", **ctx)
+    else:
+        response = render(
+            request, "trakt_titles.html", total=len(found), accounts=accounts, kind=kind,
+            mode=mode, account_id=account_id, letter=letter, q=q,
+            account_options=[(a.id, a.username) for a in accounts],
+            letter_options=[(c, c) for c in LETTERS],
+            active=sum(1 for v in (kind != "all", mode != "all", account_id, letter) if v),
+            **ctx,
+        )
+    response.headers["Vary"] = "HX-Request"
+    return response
+
+
+@router.post("/rules", response_model=None)
+def set_rule(
+    request: Request,
+    account_id: Annotated[int, Form()] = 0,
+    kind: Annotated[str, Form()] = "",
+    title_id: Annotated[str, Form()] = "",
+    next_url: Annotated[str, Form(alias="next")] = "",
+) -> Response:
+    """Cycle one account's rule on one title; every token of the title gets the rule."""
+    _require_trakt(request)
+    account = _account_or_404(request, account_id)
+    titles = _titles(request)
+    tokens = tokens_of(titles, kind, title_id)
+    if tokens is None:
+        raise HTTPException(status_code=404)
+    store = request.app.state.trakt_store
+    current = rule_state(kind, tokens, store.rules(account.id))
+    store.set_rule(account.id, kind, tokens, NEXT_RULE[current])
+    if not is_htmx(request):
+        back = next_url if next_url == TITLES_URL or next_url.startswith(TITLES_URL + "?") else TITLES_URL
+        return RedirectResponse(back, status_code=303)
+    accounts = store.list_accounts()
+    title = next(t for t in titles if t.kind == kind and t.title_id == title_id)
+    return render(
+        request, "partials/rule_row.html",
+        r=_row_view(title, accounts, _all_rules(request, accounts)), next_url=next_url,
+    )
+
+
+def _backlog_key(account_id: int) -> str:
+    return f"trakt.backlog.{account_id}"
+
+
+def _stored_preview(request: Request, account_id: int) -> tuple[dict[str, Any] | None, bool]:
+    """The stored backlog preview and whether it is older than an hour."""
+    stored = request.app.state.repo.kv_get(_backlog_key(account_id), None)
+    if not isinstance(stored, dict) or not isinstance(stored.get("items"), list):
+        return None, False
+    at = _parse_utc(stored.get("at")) if isinstance(stored.get("at"), str) else None
+    return stored, at is None or datetime.now(UTC) - at > BACKLOG_MAX_AGE
+
+
+def _backlog_view(
+    request: Request, account: TraktAccount, message: tuple[str, dict[str, Any]] | None
+) -> dict[str, Any]:
+    stored, stale = _stored_preview(request, account.id)
+    preview = None
+    if stored is not None and not stale:
+        preview = {
+            "at": _parse_utc(stored["at"]),
+            "items": [
+                {"index": n, "title": i["title"], "kind": i["kind"],
+                 "when": _parse_utc(i["watched_at"])}
+                for n, i in enumerate(stored["items"])
+            ],
+        }
+    return {
+        "preview": preview,
+        "stale": stale,
+        "message_key": message[0] if message else None,
+        "message_args": message[1] if message else {},
+    }
+
+
+def _run_view(run: dict[str, Any]) -> dict[str, Any]:
+    try:
+        pairs = json.loads(run["skipped"] or "[]")
+    except (TypeError, ValueError):
+        pairs = []
+    groups: dict[str, list[str]] = {}
+    for pair in pairs:
+        if isinstance(pair, list) and len(pair) == 2:
+            groups.setdefault(str(pair[1]), []).append(str(pair[0]))
+    return {**run, "when": _parse_utc(run["started_at"]), "groups": groups}
+
+
+def _account_page(
+    request: Request, account: TraktAccount, message: tuple[str, dict[str, Any]] | None = None
+) -> Response:
+    store = request.app.state.trakt_store
+    rules = store.rules(account.id)
+    receiving = sum(1 for t in _titles(request) if receives(t.kind, t.tokens, rules))
+    return render(
+        request, "trakt_account.html",
+        a=_account_view(request, account),
+        runs=[_run_view(r) for r in store.last_runs(account.id, RUN_LIMIT)],
+        receiving=receiving,
+        titles_url=f"{TITLES_URL}?account={account.id}",
+        **_backlog_view(request, account, message) if account.backlog_state == "pending" else {},
+    )
+
+
+def _backlog_reply(
+    request: Request, account: TraktAccount, message: tuple[str, dict[str, Any]] | None = None
+) -> Response:
+    """The backlog section again for htmx, the whole page for a plain form."""
+    if is_htmx(request):
+        return render(
+            request, "partials/backlog.html",
+            a=_account_view(request, account), **_backlog_view(request, account, message),
+        )
+    return _account_page(request, account, message)
+
+
+def _backlog_done(request: Request, account_id: int) -> Response:
+    if is_htmx(request):
+        return Response(status_code=200, headers={"HX-Refresh": "true"})
+    return RedirectResponse(f"/trakt/{account_id}", status_code=303)
+
+
+def _item(cand: Any) -> dict[str, Any]:
+    return {
+        "key": sorted(backlog_key(cand)),
+        "title": display_name(cand.kind, cand.title, cand.show_title, cand.season, cand.episode),
+        "kind": cand.kind,
+        "watched_at": _utc_iso(cand.watched_at),
+    }
+
+
+@router.get("/{account_id}", response_model=None)
+def account_page(request: Request, account_id: int) -> Response:
+    _require_trakt(request)
+    return _account_page(request, _account_or_404(request, account_id))
+
+
+@router.post("/{account_id}/backlog/preview", response_model=None)
+async def backlog_preview(request: Request, account_id: int) -> Response:
+    _require_trakt(request)
+    account = _account_or_404(request, account_id)
+    try:
+        candidates = await request.app.state.trakt_syncer.preview_backlog(account_id)
+    except TraktError as exc:
+        return _backlog_reply(request, account, (f"trakt.backlog.error.{exc.kind}", {}))
+    request.app.state.repo.kv_set(
+        _backlog_key(account_id),
+        {"at": _utc_iso(datetime.now(UTC)), "items": [_item(c) for c in candidates]},
+    )
+    if is_htmx(request):
+        return _backlog_reply(request, account)
+    return RedirectResponse(f"/trakt/{account_id}", status_code=303)
+
+
+async def _finish_backlog(
+    request: Request, account: TraktAccount, previewed: set, exclude: set
+) -> Response:
+    result = await request.app.state.trakt_syncer.send_backlog(account.id, previewed, exclude)
+    request.app.state.repo.kv_delete(_backlog_key(account.id))
+    if result.ok:
+        return _backlog_done(request, account.id)
+    return _backlog_reply(
+        request, account, ("trakt.backlog.send_failed", {"error": result.error or ""})
+    )
+
+
+@router.post("/{account_id}/backlog/send", response_model=None)
+async def backlog_send(
+    request: Request, account_id: int, keep: Annotated[list[str] | None, Form()] = None
+) -> Response:
+    """Send the checked titles of the stored preview; the unchecked ones are excluded."""
+    _require_trakt(request)
+    account = _account_or_404(request, account_id)
+    stored, stale = _stored_preview(request, account_id)
+    if stored is None:
+        return _backlog_reply(request, account, ("trakt.backlog.missing", {}))
+    if stale:
+        return _backlog_reply(request, account, ("trakt.backlog.stale", {}))
+    items = stored["items"]
+    kept = {int(k) for k in keep or [] if k.isdigit() and int(k) < len(items)}
+    if not kept:
+        return _backlog_reply(request, account, ("trakt.backlog.none_selected", {}))
+    previewed = {frozenset(i["key"]) for i in items}
+    exclude = {frozenset(i["key"]) for n, i in enumerate(items) if n not in kept}
+    return await _finish_backlog(request, account, previewed, exclude)
+
+
+@router.post("/{account_id}/backlog/dismiss", response_model=None)
+async def backlog_dismiss(request: Request, account_id: int) -> Response:
+    """Mark the backlog as seen and send none of it."""
+    _require_trakt(request)
+    account = _account_or_404(request, account_id)
+    stored, _stale = _stored_preview(request, account_id)
+    if stored is None:
+        try:
+            items = [_item(c) for c in await request.app.state.trakt_syncer.preview_backlog(account_id)]
+        except TraktError as exc:
+            return _backlog_reply(request, account, (f"trakt.backlog.error.{exc.kind}", {}))
+    else:
+        items = stored["items"]
+    keys = {frozenset(i["key"]) for i in items}
+    return await _finish_backlog(request, account, keys, keys)
