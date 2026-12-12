@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import logging
 import os
@@ -338,6 +339,9 @@ def _assign_state(app, opened) -> None:
     state = app.state
     state.conn, state.repo, state.people, state.catalog = conn, repo, people, catalog
     state.refresher.rebind(repo, people)
+    syncer = getattr(state, "trakt_syncer", None)
+    if syncer is not None:
+        syncer.rebind(repo, people)
 
 
 def _make_prev(db_path: Path, prev: Path) -> None:
@@ -420,6 +424,12 @@ def _swap_database_locked(app, db_path: Path, staged: Path, lock: threading.RLoc
     prev.unlink(missing_ok=True)
 
 
+def _trakt_paused(state) -> contextlib.AbstractAsyncContextManager[None]:
+    """Block Trakt syncs during the swap; a no-op when Trakt is not configured."""
+    syncer = getattr(state, "trakt_syncer", None)
+    return syncer.paused() if syncer is not None else contextlib.nullcontext()
+
+
 @router.post("/settings/restore", response_model=None)
 async def restore(request: Request) -> Response:
     state = request.app.state
@@ -442,7 +452,7 @@ async def restore(request: Request) -> Response:
         try:
             await _receive(file, upload)
             await asyncio.to_thread(_prepare_restore, upload, staged)
-            async with state.refresher.paused():
+            async with state.refresher.paused(), _trakt_paused(state):
                 _swap_database(request.app, data_dir / DB_NAME, staged)
         except RestoreError as exc:
             if exc.key == "settings.error.swap_failed":

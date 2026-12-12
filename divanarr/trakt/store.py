@@ -49,6 +49,10 @@ def _require(value: str | None) -> datetime:
 
 class TraktStore:
     def __init__(self, repo: Repo) -> None:
+        self.rebind(repo)
+
+    def rebind(self, repo: Repo) -> None:
+        """Point at a new repo (after the database file was replaced)."""
         self._repo = repo
         self._conn = repo._conn
 

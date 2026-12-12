@@ -484,3 +484,37 @@ async def test_sync_failure_in_background_is_logged(tsettings, caplog):
         pending = list(app.state.tasks)
         await asyncio.gather(*pending)  # does not raise
     assert "trakt sync failed" in caplog.text
+
+
+def test_restore_rebinds_trakt_services(tsettings):
+    from fastapi.testclient import TestClient
+
+    from divanarr.web.app import create_app
+
+    app = create_app(tsettings, sources=[], start_background=False)
+    with TestClient(app) as client, respx.mock(assert_all_called=False) as router:
+        router.route(host="testserver").pass_through()
+        route = router.post(HISTORY).mock(side_effect=ok_response)
+        state = app.state
+        seed_accounts(state.repo)
+        state.repo.replace_facts("jellyfin:alice", [movie("jellyfin:alice", 1)])
+        acc = state.trakt_store.add_account(
+            "ta", Tokens("access-a", "refresh-a", datetime.now(UTC) + timedelta(days=30)),
+            datetime(2020, 1, 1, tzinfo=UTC),
+        )
+        backup = client.get("/settings/backup").content
+        # Changed after the backup: the restore must bring back the old data.
+        state.repo.replace_facts("jellyfin:alice", [movie("jellyfin:alice", 2)])
+
+        response = client.post(
+            "/settings/restore", files={"file": ("backup.zip", backup, "application/zip")},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+
+        results = client.portal.call(state.trakt_syncer.run)
+
+        assert results[acc] == AccountResult(True, 1, 0, [], None)
+        assert [m["ids"]["tmdb"] for m in body(route.calls.last)["movies"]] == [1]
+        assert state.trakt_store._repo is state.repo
+        assert len(ledger_rows(state.repo, acc)) == 1

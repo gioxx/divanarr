@@ -10,9 +10,10 @@ the error kind and status (never tokens or bodies) and the next account runs.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -118,6 +119,22 @@ class TraktSyncer:
         self._now = now
         # One run at a time; this also keeps the client's POST spacing in order.
         self._lock = asyncio.Lock()
+
+    @contextlib.asynccontextmanager
+    async def paused(self) -> AsyncIterator[None]:
+        """Wait for any running sync, then block new ones until the block exits."""
+        async with self._lock:
+            yield
+
+    def rebind(self, repo: Repo, people: PeopleService) -> None:
+        """Point at a new repo (after the database file was replaced).
+
+        The store is rebound too; the token keeper shares it, so it follows.
+        Call it inside `paused()`, so no run sees the old, closed connection.
+        """
+        self._repo = repo
+        self._people = people
+        self._store.rebind(repo)
 
     async def run(self, account_id: int | None = None) -> dict[int, AccountResult]:
         async with self._lock:
