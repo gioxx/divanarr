@@ -172,3 +172,41 @@ def test_deleting_account_cascades_facts(repo, conn):
         conn.execute("DELETE FROM accounts WHERE id = ?", ("acc-a",))
 
     assert repo.all_facts() == []
+
+
+def test_create_and_list_people(repo):
+    first = repo.create_person("alice")
+    second = repo.create_person("bob")
+    assert first != second
+    assert repo.list_people() == [(first, "alice"), (second, "bob")]
+
+
+def test_assign_account_maps_and_reassigns(repo):
+    repo.upsert_accounts([_account("acc-a")], seen_at=NOW)
+    first = repo.create_person("alice")
+    second = repo.create_person("alice work")
+
+    repo.assign_account("acc-a", first)
+    assert repo.person_accounts() == {"acc-a": first}
+
+    repo.assign_account("acc-a", second)
+    assert repo.person_accounts() == {"acc-a": second}
+
+
+def test_rename_person(repo):
+    person = repo.create_person("alice")
+    assert repo.rename_person(person, "Alice") is True
+    assert repo.list_people() == [(person, "Alice")]
+    assert repo.rename_person(person + 100, "Nobody") is False
+
+
+def test_delete_person_cascades_assignments_only(repo, conn):
+    repo.upsert_accounts([_account("acc-a")], seen_at=NOW)
+    person = repo.create_person("alice")
+    repo.assign_account("acc-a", person)
+
+    repo.delete_person(person)
+
+    assert repo.list_people() == []
+    assert repo.person_accounts() == {}
+    assert [a.id for a in repo.list_accounts()] == ["acc-a"]

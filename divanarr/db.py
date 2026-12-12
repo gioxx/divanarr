@@ -271,3 +271,36 @@ class Repo:
         ).fetchall()
         finished = [_parse_utc(r["finished_at"]) for r in rows]
         return max(finished, default=None)
+
+    def create_person(self, name: str) -> int:
+        with self._conn:
+            cur = self._conn.execute("INSERT INTO people (name) VALUES (?)", (name,))
+        assert cur.lastrowid is not None
+        return cur.lastrowid
+
+    def list_people(self) -> list[tuple[int, str]]:
+        rows = self._conn.execute("SELECT id, name FROM people ORDER BY id").fetchall()
+        return [(r["id"], r["name"]) for r in rows]
+
+    def person_accounts(self) -> dict[str, int]:
+        rows = self._conn.execute("SELECT account_id, person_id FROM person_accounts").fetchall()
+        return {r["account_id"]: r["person_id"] for r in rows}
+
+    def assign_account(self, account_id: str, person_id: int) -> None:
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO person_accounts (account_id, person_id) VALUES (?, ?)
+                ON CONFLICT(account_id) DO UPDATE SET person_id = excluded.person_id
+                """,
+                (account_id, person_id),
+            )
+
+    def rename_person(self, person_id: int, name: str) -> bool:
+        with self._conn:
+            cur = self._conn.execute("UPDATE people SET name = ? WHERE id = ?", (name, person_id))
+        return cur.rowcount > 0
+
+    def delete_person(self, person_id: int) -> None:
+        with self._conn:
+            self._conn.execute("DELETE FROM people WHERE id = ?", (person_id,))
