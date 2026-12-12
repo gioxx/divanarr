@@ -36,7 +36,7 @@ class ExternalIds:
             out.add(f"{namespace}|tmdb:{tmdb}")
         imdb = _valid_imdb(self.imdb)
         if imdb is not None:
-            out.add(f"{namespace}|imdb:{imdb}")
+            out.add(f"{namespace}|imdb:{imdb.lower()}")
         tvdb = _valid_positive_int(self.tvdb)
         if tvdb is not None:
             out.add(f"{namespace}|tvdb:{tvdb}")

@@ -59,10 +59,21 @@ def test_empty_ids_have_no_title_id():
 def test_tokens_normalization():
     ids = ExternalIds(tmdb=603, imdb="tt0133093", tvdb=0)
     assert ids.tokens("movie") == frozenset({"movie|tmdb:603", "movie|imdb:tt0133093"})
-    assert ExternalIds(imdb="TT0133093").tokens("show") == frozenset({"show|imdb:TT0133093"})
+    assert ExternalIds(imdb="TT0133093").tokens("show") == frozenset({"show|imdb:tt0133093"})
     assert ExternalIds(imdb="xx123").tokens("show") == frozenset()
     assert ExternalIds(tmdb=-4, tvdb=-1).tokens("show") == frozenset()
     assert ExternalIds(imdb="").tokens("show") == frozenset()
+
+
+def test_imdb_case_insensitive_merge():
+    index = _index(
+        (ExternalIds(tmdb=1, imdb="TT0133093"), "movie"),
+        (ExternalIds(imdb="tt0133093", tvdb=3), "movie"),
+    )
+    upper = index.title_id(ExternalIds(imdb="TT0133093"), "movie")
+    lower = index.title_id(ExternalIds(imdb="tt0133093"), "movie")
+    assert upper == lower == "movie|imdb:tt0133093"
+    assert index.title_id(ExternalIds(tvdb=3), "movie") == upper
 
 
 def test_unknown_ids_return_smallest_own_token():
