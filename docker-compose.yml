@@ -1,0 +1,23 @@
+services:
+  divanarr:
+    image: ghcr.io/gioxx/divanarr:latest
+    container_name: divanarr
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    volumes:
+      - divanarr-data:/data
+    environment:
+      # Configure at least one source (Tracearr, Jellyfin or Plex).
+      TRACEARR_URL: https://your-tracearr
+      TRACEARR_APIKEY: your-tracearr-api-key
+      JELLYFIN_URL: https://your-jellyfin
+      JELLYFIN_APIKEY: your-jellyfin-api-key
+      PLEX_URL: https://your-plex
+      PLEX_TOKEN: your-plex-token
+      # Optional tuning (defaults shown).
+      # REFRESH_MINUTES: 30
+      # WATCH_THRESHOLD: 0.95
+
+volumes:
+  divanarr-data:

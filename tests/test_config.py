@@ -18,8 +18,8 @@ def test_defaults():
 
 
 def test_trailing_slash_stripped():
-    s = load_settings({"JELLYFIN_URL": "http://j.example.local:8097/", "JELLYFIN_APIKEY": "k"})
-    assert s.jellyfin_url == "http://j.example.local:8097"
+    s = load_settings({"JELLYFIN_URL": "http://j.example.local:9999/", "JELLYFIN_APIKEY": "k"})
+    assert s.jellyfin_url == "http://j.example.local:9999"
 
 
 def test_no_source_raises():
