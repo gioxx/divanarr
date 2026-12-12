@@ -184,3 +184,39 @@ def test_heading_order_has_no_skips(seeded: TestClient) -> None:
         levels = [int(n) for n in re.findall(r"<h([1-6])[ >]", seeded.get("/all", params=params).text)]
         assert levels[0] == 1 and len(levels) > 1, params
         assert all(b - a <= 1 for a, b in zip(levels, levels[1:])), (params, levels)
+
+
+def _set_matrix_plays(client: TestClient, plays: dict[str, int]) -> None:
+    from dataclasses import replace
+
+    repo = client.app.state.repo
+    for account, count in plays.items():
+        facts = [
+            replace(f, play_count=count) if f.title == "The Matrix" else f
+            for f in repo.all_facts()
+            if f.account_id == account
+        ]
+        repo.replace_facts(account, facts)
+    _rebuild(client)
+
+
+def _matrix_card(body: str) -> str:
+    start = body.index("The Matrix</h2>")
+    return body[start : body.index("</li>", start)]
+
+
+def test_movie_cards_show_play_count(seeded: TestClient) -> None:
+    assert "1 play<" in _matrix_card(seeded.get("/all").text)
+    _set_matrix_plays(seeded, {"jf-alice": 3, "plex-bob": 3})
+    assert "3 plays<" in _matrix_card(seeded.get("/all").text)
+    seeded.cookies.set("lang", "it")
+    assert "3 visioni<" in _matrix_card(seeded.get("/all").text)
+
+
+def test_movie_cards_show_play_range_when_people_differ(seeded: TestClient) -> None:
+    _set_matrix_plays(seeded, {"jf-alice": 4, "plex-bob": 2})
+    assert "2–4 plays<" in _matrix_card(seeded.get("/all").text)
+    seeded.cookies.set("lang", "it")
+    assert "2–4 visioni<" in _matrix_card(seeded.get("/all").text)
+    _set_matrix_plays(seeded, {"jf-alice": 1, "plex-bob": 1})
+    assert "1 visione<" in _matrix_card(seeded.get("/all").text)

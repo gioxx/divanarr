@@ -4,6 +4,11 @@
   {%- for m in movies %}
   {%- call card(m.poster, m.title) %}
   <p>{{ m.year or '' }}{% if m.year and m.runtime_minutes %} · {% endif %}{{ m.runtime_minutes | duration }}</p>
+  {%- set plays = m.plays.values() | list %}
+  {%- if plays %}
+  {%- set low, high = plays | min, plays | max %}
+  <p>{{ t('all.plays_range', min=low, max=high) if low != high else t('all.plays_one' if low == 1 else 'all.plays_other', n=low) }}</p>
+  {%- endif %}
   {%- if m.rating is not none %}
   <p class="flex items-center gap-1 text-text">{{ icon("star", "h-3.5 w-3.5 text-accent") }}<span class="sr-only">{{ t('all.rating') }}</span>{{ m.rating | rating }}</p>
   {%- endif %}
