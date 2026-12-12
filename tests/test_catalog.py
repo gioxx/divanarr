@@ -1,0 +1,199 @@
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from divanarr.catalog import build_catalog
+from divanarr.db import Repo, connect, migrate
+from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
+from divanarr.people import PeopleService
+
+NOW = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
+
+
+def _t(day: int) -> datetime:
+    return datetime(2026, 1, day, 20, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def repo(tmp_path: Path):
+    connection = connect(tmp_path / "catalog.db")
+    migrate(connection)
+    yield Repo(connection)
+    connection.close()
+
+
+def _acc(account_id: str, source: str, username: str) -> SourceAccount:
+    return SourceAccount(
+        id=account_id,
+        source=source,
+        username=username,
+        server_type="plex" if source == "plex" else "jellyfin",
+        direct=source != "tracearr",
+    )
+
+
+def _setup(repo: Repo):
+    repo.upsert_accounts(
+        [
+            _acc("jf-alice", "jellyfin", "alice"),
+            _acc("plex-bob", "plex", "bob"),
+            _acc("tr-carol", "tracearr", "carol"),
+        ],
+        seen_at=NOW,
+    )
+    people = PeopleService(repo)
+    people.sync_new_accounts()
+    ids = {p.name: p.id for p in people.list()}
+    return people, ids
+
+
+def _movie(account, title, ids, watched_at=None, plays=1, year=2020, poster=None, runtime=100):
+    return WatchFact(
+        account_id=account, kind="movie", title=title, year=year, ids=ids, season=None,
+        episode=None, watched_at=watched_at, play_count=plays, runtime_minutes=runtime,
+        rating=7.5, poster=poster, show_title=None,
+    )
+
+
+def _ep(account, show, show_ids, season, episode, watched_at=None, title=None, runtime=40,
+        poster=None):
+    return WatchFact(
+        account_id=account, kind="episode", title=title or f"{show} {season}x{episode}",
+        year=None, ids=show_ids, season=season, episode=episode, watched_at=watched_at,
+        play_count=1, runtime_minutes=runtime, rating=None, poster=poster, show_title=show,
+    )
+
+
+def _season(show, show_ids, season, count, source):
+    return SeasonInfo(
+        show_ids=show_ids, show_title=show, season=season, episode_count=count,
+        source=source, poster=None,
+    )
+
+
+def test_movie_watched_by_all_across_sources(repo):
+    people, p = _setup(repo)
+    repo.replace_facts("jf-alice", [_movie("jf-alice", "Heat", ExternalIds(tmdb=1, imdb="tt1"),
+                                           _t(3), plays=1, poster="a.jpg")])
+    repo.replace_facts("plex-bob", [_movie("plex-bob", "Heat", ExternalIds(imdb="tt1"),
+                                           _t(5), plays=2)])
+    cat = build_catalog(repo, people)
+    rows = cat.movies_watched_by_all([p["alice"], p["bob"]])
+    assert len(rows) == 1
+    assert rows[0].title == "Heat"
+    assert rows[0].plays == {p["alice"]: 1, p["bob"]: 2}
+    assert rows[0].last_watched_at == _t(5)
+    assert rows[0].poster == "a.jpg"
+
+
+def test_movie_missing_for_one_person_excluded(repo):
+    people, p = _setup(repo)
+    repo.replace_facts("jf-alice", [_movie("jf-alice", "A", ExternalIds(tmdb=1)),
+                                    _movie("jf-alice", "B", ExternalIds(tmdb=2))])
+    repo.replace_facts("plex-bob", [_movie("plex-bob", "A", ExternalIds(tmdb=1))])
+    cat = build_catalog(repo, people)
+    rows = cat.movies_watched_by_all([p["alice"], p["bob"]])
+    assert [r.title for r in rows] == ["A"]
+
+
+SHOW = ExternalIds(tvdb=10)
+
+
+def test_season_complete_requires_all_distinct_episodes(repo):
+    people, p = _setup(repo)
+    repo.replace_seasons("jellyfin", [_season("Show", SHOW, 1, 3, "jellyfin")])
+    repo.replace_facts("jf-alice", [_ep("jf-alice", "Show", SHOW, 1, e, _t(e)) for e in (1, 2, 3)])
+    repo.replace_facts(
+        "plex-bob",
+        [_ep("plex-bob", "Show", SHOW, 1, 1), _ep("plex-bob", "Show", SHOW, 1, 1),
+         _ep("plex-bob", "Show", SHOW, 1, 2)],
+    )
+    cat = build_catalog(repo, people)
+    assert cat.seasons_complete_for_all([p["alice"], p["bob"]]) == []
+    repo.replace_facts("plex-bob", [_ep("plex-bob", "Show", SHOW, 1, e, _t(e + 10)) for e in (1, 2, 3)])
+    cat = build_catalog(repo, people)
+    rows = cat.seasons_complete_for_all([p["alice"], p["bob"]])
+    assert len(rows) == 1
+    assert (rows[0].season, rows[0].episode_count, rows[0].runtime_minutes) == (1, 3, 120)
+    assert rows[0].last_watched_at == _t(13)
+
+
+def test_specials_never_counted(repo):
+    people, p = _setup(repo)
+    repo.replace_seasons("jellyfin", [_season("Show", SHOW, 0, 1, "jellyfin")])
+    repo.replace_facts("jf-alice", [_ep("jf-alice", "Show", SHOW, 0, 1)])
+    cat = build_catalog(repo, people)
+    assert cat.seasons_complete_for_all([p["alice"]]) == []
+
+
+def test_episode_count_prefers_direct_over_tracearr(repo):
+    people, p = _setup(repo)
+    repo.replace_seasons("tracearr", [_season("Show", SHOW, 1, 10, "tracearr")])
+    repo.replace_seasons("jellyfin", [_season("Show", SHOW, 1, 2, "jellyfin")])
+    repo.replace_facts("jf-alice", [_ep("jf-alice", "Show", SHOW, 1, e) for e in (1, 2)])
+    cat = build_catalog(repo, people)
+    rows = cat.seasons_complete_for_all([p["alice"]])
+    assert [r.episode_count for r in rows] == [2]
+    repo.replace_seasons("jellyfin", [])
+    cat = build_catalog(repo, people)
+    assert cat.seasons_complete_for_all([p["alice"]]) == []
+
+
+def test_person_without_facts_yields_empty_and_reports_them(repo):
+    people, p = _setup(repo)
+    repo.replace_facts("jf-alice", [_movie("jf-alice", "A", ExternalIds(tmdb=1))])
+    cat = build_catalog(repo, people)
+    assert cat.movies_watched_by_all([p["alice"], p["bob"]]) == []
+    assert cat.seasons_complete_for_all([p["alice"], p["bob"]]) == []
+    assert cat.movies_watched_by_all([]) == []
+    assert cat.people_without_facts([p["alice"], p["bob"], 999]) == sorted([p["bob"], 999])
+
+
+def test_titles_without_ids_excluded_from_comparison_but_in_history(repo):
+    people, p = _setup(repo)
+    repo.replace_facts("jf-alice", [_movie("jf-alice", "Obscure", ExternalIds(), _t(2))])
+    repo.replace_facts("plex-bob", [_movie("plex-bob", "Obscure", ExternalIds(), _t(3))])
+    cat = build_catalog(repo, people)
+    assert cat.movies_watched_by_all([p["alice"], p["bob"]]) == []
+    items = cat.history(p["alice"])
+    assert len(items) == 1
+    assert items[0].title_id is None
+    assert items[0].title == "Obscure"
+    assert cat.titles_without_ids() == [("Obscure", "jf-alice"), ("Obscure", "plex-bob")]
+
+
+def test_history_groups_episodes_into_show_items_with_sources(repo):
+    people, p = _setup(repo)
+    repo.replace_facts("jf-alice", [_ep("jf-alice", "Show", SHOW, 1, 1, _t(1)),
+                                    _ep("jf-alice", "Show", SHOW, 1, 2, _t(4))])
+    repo.upsert_accounts([_acc("tr-alice", "tracearr", "alice")], seen_at=NOW)
+    people.sync_new_accounts()
+    repo.replace_facts("tr-alice", [_ep("tr-alice", "Show", ExternalIds(tvdb=10, tmdb=5), 1, 2, _t(6)),
+                                    _movie("tr-alice", "Heat", ExternalIds(tmdb=1), _t(2))])
+    cat = build_catalog(repo, people)
+    items = cat.history(p["alice"])
+    assert [i.kind for i in items] == ["show", "movie"]
+    show = items[0]
+    assert show.episodes_watched == 2
+    assert show.sources == frozenset({"jellyfin", "tracearr"})
+    assert show.last_watched_at == _t(6)
+    assert show.title_id is not None
+    assert items[1].episodes_watched == 0
+
+
+def test_show_episodes_sorted_and_deduped_across_sources(repo):
+    people, p = _setup(repo)
+    repo.upsert_accounts([_acc("plex-alice", "plex", "alice")], seen_at=NOW)
+    people.sync_new_accounts()
+    repo.replace_facts("jf-alice", [_ep("jf-alice", "Show", SHOW, 1, 2, _t(5)),
+                                    _ep("jf-alice", "Show", SHOW, 1, 1, _t(4), title="Pilot")])
+    repo.replace_facts("plex-alice", [_ep("plex-alice", "Show", SHOW, 1, 1, _t(2), title="Pilot")])
+    cat = build_catalog(repo, people)
+    show_id = cat.history(p["alice"])[0].title_id
+    rows = cat.show_episodes(p["alice"], show_id)
+    assert [(r.season, r.episode) for r in rows] == [(1, 1), (1, 2)]
+    assert rows[0].sources == frozenset({"jellyfin", "plex"})
+    assert rows[0].watched_at == _t(2)
+    assert rows[0].title == "Pilot"
+    assert cat.show_episodes(p["alice"], "nope") == []
