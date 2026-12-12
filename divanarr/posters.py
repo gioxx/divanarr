@@ -180,8 +180,14 @@ class PosterCache:
         ]
 
     def status(self) -> dict[str, int]:
-        files = self._images()
-        return {"files": len(files), "bytes": sum(p.stat().st_size for p in files)}
+        count = size = 0
+        for path in self._images():
+            try:
+                size += path.stat().st_size
+            except FileNotFoundError:
+                continue  # removed by a concurrent clear()
+            count += 1
+        return {"files": count, "bytes": size}
 
     def clear(self) -> int:
         removed = 0

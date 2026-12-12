@@ -263,3 +263,13 @@ def test_tracearr_poster_ref_maps_proxy_paths_only() -> None:
         "/api/v1/images/proxy?url=%2F%2E%2E%2Fx",
     ):
         assert tracearr_poster_ref(value) is None, value
+
+
+def test_status_ignores_files_removed_concurrently(settings: Settings, monkeypatch) -> None:
+    cache = PosterCache(settings)
+    folder = settings.data_dir / "posters"
+    folder.mkdir()
+    (folder / "kept").write_bytes(b"abc")
+    gone = folder / "gone"
+    monkeypatch.setattr(cache, "_images", lambda: [folder / "kept", gone])
+    assert cache.status() == {"files": 1, "bytes": 3}

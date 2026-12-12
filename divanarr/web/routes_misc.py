@@ -9,6 +9,7 @@ from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from divanarr import __version__, i18n
+from divanarr.posters import PLACEHOLDER_TYPE
 from divanarr.web.deps import THEMES, is_htmx, render
 
 logger = logging.getLogger("divanarr.web")
@@ -17,6 +18,11 @@ router = APIRouter()
 COOKIE_MAX_AGE = 365 * 24 * 3600
 POSTER_HEADERS = {
     "Cache-Control": "public, max-age=86400",
+    "X-Content-Type-Options": "nosniff",
+}
+# The placeholder stands in for a failed fetch: let the browser retry next time.
+PLACEHOLDER_HEADERS = {
+    "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
 }
 
@@ -60,7 +66,8 @@ async def poster(request: Request, r: str | None = None) -> Response:
     if not r:
         return JSONResponse({"detail": "missing r"}, status_code=400)
     content, media_type = await request.app.state.posters.get(r)
-    return Response(content, media_type=media_type, headers=POSTER_HEADERS)
+    headers = PLACEHOLDER_HEADERS if media_type == PLACEHOLDER_TYPE else POSTER_HEADERS
+    return Response(content, media_type=media_type, headers=headers)
 
 
 @router.post("/prefs")

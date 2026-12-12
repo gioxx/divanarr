@@ -79,7 +79,7 @@ def test_poster_invalid_ref_returns_placeholder_svg(client: TestClient) -> None:
     response = client.get("/poster", params={"r": "foo:bar"})
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("image/svg+xml")
-    assert response.headers["cache-control"] == "public, max-age=86400"
+    assert response.headers["cache-control"] == "no-store"
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.content.startswith(b"<svg")
 
@@ -150,3 +150,14 @@ def test_meta_description_is_localized(client: TestClient) -> None:
     client.cookies.set("lang", "it")
     it = re.search(r'<meta name="description" content="([^"]+)"', client.get("/_shell").text)
     assert en and it and en.group(1) != it.group(1)
+
+
+def test_poster_image_is_cached_by_the_browser(client: TestClient, monkeypatch) -> None:
+    async def fake_get(ref: str) -> tuple[bytes, str]:
+        return b"png-bytes", "image/png"
+
+    monkeypatch.setattr(client.app.state.posters, "get", fake_get)
+    response = client.get("/poster", params={"r": "plex:/library/metadata/1/thumb/2"})
+    assert response.content == b"png-bytes"
+    assert response.headers["cache-control"] == "public, max-age=86400"
+    assert response.headers["x-content-type-options"] == "nosniff"
