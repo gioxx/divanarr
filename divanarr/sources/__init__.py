@@ -25,6 +25,9 @@ def build_sources(settings: Settings) -> list[Source]:
         from divanarr.sources.jellyfin import JellyfinSource
 
         sources.append(JellyfinSource(settings))
-    # Task 5 fills in: if settings.has_plex: from divanarr.sources.plex import PlexSource
+    if settings.has_plex:
+        from divanarr.sources.plex import PlexSource
+
+        sources.append(PlexSource(settings))
     # Task 6 fills in: if settings.has_tracearr: from divanarr.sources.tracearr import TracearrSource
     return sources

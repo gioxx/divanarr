@@ -1,0 +1,11 @@
+{"MediaContainer": {"totalSize": 4, "Metadata": [
+ {"ratingKey": "10", "title": "The Matrix", "year": 1999, "viewCount": 2, "lastViewedAt": 1700000000,
+  "duration": 8160000, "audienceRating": 8.7, "rating": 8.0, "thumb": "/library/metadata/10/thumb/1",
+  "Guid": [{"id": "imdb://tt0133093"}, {"id": "tmdb://603"}, {"id": "tvdb://169"}, {"id": "plex://movie/5d776"}]},
+ {"ratingKey": "11", "title": "Almost Done", "year": 2001, "viewOffset": 7680000, "duration": 8000000,
+  "lastViewedAt": 1700001000, "rating": 6.5, "thumb": "/library/metadata/11/thumb/1",
+  "Guid": [{"id": "tmdb://11"}]},
+ {"ratingKey": "12", "title": "Half Way", "year": 2002, "viewOffset": 4000000, "duration": 8000000,
+  "Guid": [{"id": "tmdb://12"}]},
+ {"ratingKey": "13", "title": "Never Seen", "year": 2003, "duration": 6000000, "Guid": [{"id": "tmdb://13"}]}
+]}}

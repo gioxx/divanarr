@@ -1,0 +1,6 @@
+{"MediaContainer": {"totalSize": 2, "Metadata": [
+ {"ratingKey": "100", "title": "Example Show", "year": 2010, "thumb": "/library/metadata/100/thumb/1",
+  "Guid": [{"id": "tvdb://81189"}, {"id": "imdb://tt0903747"}, {"id": "plex://show/abc"}]},
+ {"ratingKey": "101", "title": "Unmatched Show", "thumb": "/library/metadata/101/thumb/1",
+  "Guid": [{"id": "plex://show/def"}]}
+]}}

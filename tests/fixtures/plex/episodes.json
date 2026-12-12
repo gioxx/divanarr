@@ -1,0 +1,16 @@
+{"MediaContainer": {"totalSize": 6, "Metadata": [
+ {"ratingKey": "1001", "title": "Pilot", "year": 2010, "grandparentRatingKey": "100", "grandparentTitle": "Example Show",
+  "grandparentThumb": "/library/metadata/100/thumb/1", "parentIndex": 1, "index": 1, "viewCount": 1,
+  "lastViewedAt": 1700002000, "duration": 2820000, "audienceRating": 9.1},
+ {"ratingKey": "1002", "title": "Second", "grandparentRatingKey": "100", "grandparentTitle": "Example Show",
+  "grandparentThumb": "/library/metadata/100/thumb/1", "parentIndex": 1, "index": 2, "duration": 2820000},
+ {"ratingKey": "1003", "title": "Special", "grandparentRatingKey": "100", "grandparentTitle": "Example Show",
+  "parentIndex": 0, "index": 1, "duration": 1000000},
+ {"ratingKey": "1004", "title": "No Numbers", "grandparentRatingKey": "100", "grandparentTitle": "Example Show",
+  "viewCount": 1},
+ {"ratingKey": "1005", "title": "Orphan", "grandparentRatingKey": "101", "grandparentTitle": "Unmatched Show",
+  "grandparentThumb": "/library/metadata/101/thumb/1", "parentIndex": 1, "index": 1, "viewCount": 1,
+  "duration": 1800000},
+ {"ratingKey": "1006", "title": "Season Two", "grandparentRatingKey": "100", "grandparentTitle": "Example Show",
+  "parentIndex": 2, "index": 1, "duration": 2820000}
+]}}
