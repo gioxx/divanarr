@@ -83,6 +83,7 @@
   "settings.error.zip": "That file is not a valid zip archive.",
   "settings.error.member": "The archive does not contain divanarr.db.",
   "settings.error.sqlite": "divanarr.db is not a healthy SQLite database.",
+  "settings.error.io": "The backup could not be prepared on disk. Check free space and permissions.",
   "settings.error.version": "This is not a Divanarr backup, or it comes from a newer version.",
   "settings.error.too_large": "The file is larger than 200 MB.",
   "settings.prefs.title": "Preferences",

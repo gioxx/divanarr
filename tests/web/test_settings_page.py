@@ -503,3 +503,68 @@ def test_restore_rejects_crafted_monitored_value(seeded: TestClient, tmp_path: P
         response = _restore(seeded, _zip_with({"divanarr.db": payload}))
         assert response.status_code == 400, value
     assert "alice" in {p.name for p in seeded.app.state.people.list()}
+
+
+def _v1_file(path: Path, extra: str = "") -> Path:
+    from divanarr import db as db_module
+
+    conn = sqlite3.connect(path)
+    conn.executescript(f"BEGIN;\n{db_module._MIGRATION_1}\nPRAGMA user_version = 1;\nCOMMIT;")
+    if extra:
+        conn.executescript(extra)
+    conn.close()
+    return path
+
+
+def _no_leftovers(directory: Path) -> None:
+    names = [p.name for p in directory.iterdir()]
+    assert not [n for n in names if n.startswith(".restore-migrate-")], names
+    assert not [n for n in names if n.endswith(("-wal", "-shm"))], names
+
+
+def test_upgrade_database_migrates_v1_staged_file(tmp_path: Path) -> None:
+    from divanarr.web import routes_settings
+
+    staged = _v1_file(tmp_path / "staged.db")
+    routes_settings._upgrade_database(staged)
+    conn = sqlite3.connect(staged)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM trakt_accounts").fetchone()[0] == 0
+    conn.close()
+    routes_settings._validate_database(staged)
+    _no_leftovers(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("extra", "key"),
+    [
+        ("CREATE TRIGGER t AFTER INSERT ON people BEGIN SELECT 1; END;",
+         "settings.error.version"),
+        ("CREATE VIEW v AS SELECT * FROM people;", "settings.error.version"),
+        ("DROP TABLE seasons;", "settings.error.version"),
+        ("CREATE TABLE trakt_accounts (x INTEGER);", "settings.error.sqlite"),
+    ],
+)
+def test_upgrade_database_rejects_bad_v1_files(tmp_path: Path, extra: str, key: str) -> None:
+    from divanarr.web import routes_settings
+
+    staged = _v1_file(tmp_path / "staged.db", extra)
+    with pytest.raises(routes_settings.RestoreError) as caught:
+        routes_settings._upgrade_database(staged)
+    assert caught.value.key == key
+    _no_leftovers(tmp_path)
+
+
+def test_upgrade_database_maps_oserror_and_cleans_up(tmp_path: Path, monkeypatch) -> None:
+    from divanarr.web import routes_settings
+
+    staged = _v1_file(tmp_path / "staged.db")
+
+    def _boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(routes_settings.shutil, "copyfile", _boom)
+    with pytest.raises(routes_settings.RestoreError) as caught:
+        routes_settings._upgrade_database(staged)
+    assert caught.value.key == "settings.error.io"
+    _no_leftovers(tmp_path)

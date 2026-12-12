@@ -206,39 +206,52 @@ def _reference_columns() -> dict[str, set[str]]:
         ref.close()
 
 
+def _structural_checks(conn: sqlite3.Connection) -> int:
+    """Schema version, no triggers or views, all required tables; returns the version."""
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if not 1 <= version <= SCHEMA_VERSION:
+        raise RestoreError("settings.error.version")
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger', 'view')").fetchone():
+        raise RestoreError("settings.error.version")
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not REQUIRED_TABLES <= tables:
+        raise RestoreError("settings.error.version")
+    return version
+
+
+def _open_readonly(path: Path) -> sqlite3.Connection:
+    try:
+        conn = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)
+    except sqlite3.Error:
+        raise RestoreError("settings.error.sqlite") from None
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA trusted_schema = OFF")
+    return conn
+
+
 def _upgrade_database(path: Path) -> None:
     """Bring an older staged backup up to the current schema, on a copy swapped in place.
 
     The staged file is only read read-only until it has passed the cheap structural
     checks; the app's own `migrate()` then runs on a copy in the same directory.
     """
+    probe = _open_readonly(path)
     try:
-        probe = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)
-    except sqlite3.Error:
-        raise RestoreError("settings.error.sqlite") from None
-    try:
-        probe.execute("PRAGMA trusted_schema = OFF")
-        version = probe.execute("PRAGMA user_version").fetchone()[0]
-        if not 1 <= version <= SCHEMA_VERSION:
-            raise RestoreError("settings.error.version")
-        if version == SCHEMA_VERSION:
+        if _structural_checks(probe) == SCHEMA_VERSION:
             return
-        if probe.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger', 'view')").fetchone():
-            raise RestoreError("settings.error.version")
-        tables = {r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if not REQUIRED_TABLES <= tables:
-            raise RestoreError("settings.error.version")
     except sqlite3.Error:
         raise RestoreError("settings.error.sqlite") from None
     finally:
         probe.close()
-    fd, name = tempfile.mkstemp(prefix=".restore-migrate-", suffix=".tmp", dir=path.parent)
-    os.close(fd)
-    copy = Path(name)
+    copy: Path | None = None
     try:
+        fd, name = tempfile.mkstemp(prefix=".restore-migrate-", suffix=".tmp", dir=path.parent)
+        os.close(fd)
+        copy = Path(name)
         shutil.copyfile(path, copy)
         conn = sqlite3.connect(copy)
         try:
+            conn.execute("PRAGMA trusted_schema = OFF")
             db_module.migrate(conn)
             conn.execute("PRAGMA journal_mode = DELETE")
         finally:
@@ -247,27 +260,19 @@ def _upgrade_database(path: Path) -> None:
         os.replace(copy, path)
     except sqlite3.Error:
         raise RestoreError("settings.error.sqlite") from None
+    except OSError:
+        logger.exception("could not prepare the staged backup")
+        raise RestoreError("settings.error.io") from None
     finally:
-        copy.unlink(missing_ok=True)
-        _remove_sidecars(copy)
+        if copy is not None:
+            copy.unlink(missing_ok=True)
+            _remove_sidecars(copy)
 
 
 def _validate_database(path: Path) -> None:
+    conn = _open_readonly(path)
     try:
-        conn = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)
-    except sqlite3.Error:
-        raise RestoreError("settings.error.sqlite") from None
-    conn.row_factory = sqlite3.Row
-    try:
-        conn.execute("PRAGMA trusted_schema = OFF")
-        version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if not 1 <= version <= SCHEMA_VERSION:
-            raise RestoreError("settings.error.version")
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger', 'view')").fetchone():
-            raise RestoreError("settings.error.version")
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if not REQUIRED_TABLES <= tables:
-            raise RestoreError("settings.error.version")
+        _structural_checks(conn)
         for table, columns in _reference_columns().items():
             found = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
             if found != columns:
