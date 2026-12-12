@@ -1,0 +1,214 @@
+import json
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+
+from divanarr.config import Settings
+from divanarr.models import ExternalIds, SourceAccount
+from divanarr.sources import build_sources
+from divanarr.sources.tracearr import TracearrSource
+
+FIXTURES = Path(__file__).parent.parent / "fixtures" / "tracearr"
+API = "http://tracearr.example.local/api/v2/public"
+ALICE = SourceAccount(
+    id="tracearr:u-alice", source="tracearr", username="alice", server_type="jellyfin", direct=False
+)
+
+
+def load(name: str):
+    return json.loads((FIXTURES / name).read_text())
+
+
+class FakeSleep:
+    def __init__(self) -> None:
+        self.calls: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        self.calls.append(seconds)
+
+
+async def test_accounts_paginate_with_cursor(settings: Settings):
+    sleep = FakeSleep()
+    with respx.mock() as router:
+        route = router.get(f"{API}/users").mock(
+            side_effect=[
+                httpx.Response(200, json=load("users_page1.json")),
+                httpx.Response(200, json=load("users_page2.json")),
+            ]
+        )
+        source = TracearrSource(settings, sleep=sleep)
+        accounts = await source.accounts()
+        await source.aclose()
+    assert route.calls[0].request.url.params["pageSize"] == "100"
+    assert "cursor" not in route.calls[0].request.url.params
+    assert route.calls[1].request.url.params["cursor"] == "c2"
+    assert [a.id for a in accounts] == ["tracearr:u-alice", "tracearr:u-bob"]
+    assert accounts[0] == ALICE
+    assert accounts[1].server_type == "plex"
+
+
+async def test_removed_accounts_skipped(settings: Settings):
+    with respx.mock() as router:
+        page = load("users_page1.json")
+        page["meta"]["nextCursor"] = None
+        router.get(f"{API}/users").mock(return_value=httpx.Response(200, json=page))
+        source = TracearrSource(settings, sleep=FakeSleep())
+        accounts = await source.accounts()
+        await source.aclose()
+    assert "ghost" not in [a.username for a in accounts]
+
+
+def mock_watched(router: respx.MockRouter) -> respx.Route:
+    files = {
+        "movie": "watched_movies.json",
+        "episode": "watched_episodes.json",
+        "show": "watched_shows.json",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        assert params["user_id"] == "u-alice"
+        assert params["pageSize"] == "500"
+        return httpx.Response(200, json=load(files[params["media_type"]]))
+
+    return router.get(f"{API}/watched-media").mock(side_effect=handler)
+
+
+async def test_watched_movies_and_episodes_mapping(settings: Settings):
+    with respx.mock() as router:
+        route = mock_watched(router)
+        source = TracearrSource(settings, sleep=FakeSleep())
+        facts = await source.watched(ALICE)
+        await source.aclose()
+    kinds = [(c.request.url.params["media_type"], c.request.url.params["min_state"]) for c in route.calls]
+    assert kinds == [("movie", "watched"), ("episode", "watched")]
+    movie, undated, episode = facts
+    assert movie.kind == "movie"
+    assert movie.account_id == "tracearr:u-alice"
+    assert movie.ids == ExternalIds(tmdb=101, imdb="tt0000001", tvdb=None)
+    assert movie.watched_at == datetime(2025, 3, 4, tzinfo=UTC)
+    assert movie.play_count == 2
+    assert movie.title == "Example Movie" and movie.year == 2020
+    assert movie.poster is None and movie.runtime_minutes is None
+    assert undated.watched_at is None
+    assert episode.kind == "episode"
+    assert episode.ids == ExternalIds(tmdb=777, imdb="tt0000777", tvdb=7770)
+    assert (episode.season, episode.episode) == (1, 3)
+    assert episode.show_title == "Example Show"
+    assert episode.watched_at == datetime(2025, 6, 1, tzinfo=UTC)
+
+
+async def test_watched_rejects_foreign_account(settings: Settings):
+    source = TracearrSource(settings, sleep=FakeSleep())
+    foreign = replace(ALICE, id="plex:abc:admin", source="plex")
+    with pytest.raises(ValueError):
+        await source.watched(foreign)
+    await source.aclose()
+
+
+async def test_watched_paginates(settings: Settings):
+    page1 = load("watched_movies.json")
+    page1["meta"]["nextCursor"] = "next"
+    empty = {"data": [], "meta": {"nextCursor": None, "pageSize": 500}}
+    with respx.mock() as router:
+        route = router.get(f"{API}/watched-media").mock(
+            side_effect=[
+                httpx.Response(200, json=page1),
+                httpx.Response(200, json=load("watched_movies.json") | {"data": []}),
+                httpx.Response(200, json=empty),
+            ]
+        )
+        source = TracearrSource(settings, sleep=FakeSleep())
+        facts = await source.watched(ALICE)
+        await source.aclose()
+    assert len(facts) == 2
+    assert route.calls[1].request.url.params["cursor"] == "next"
+
+
+async def test_watched_shows(settings: Settings):
+    with respx.mock() as router:
+        route = mock_watched(router)
+        source = TracearrSource(settings, sleep=FakeSleep())
+        shows = await source.watched_shows(ALICE)
+        await source.aclose()
+    assert route.calls[0].request.url.params["min_state"] == "partial"
+    assert shows == [("sh1", ExternalIds(tmdb=777, imdb="tt0000777", tvdb=7770), "Example Show")]
+
+
+async def test_show_seasons_skips_specials(settings: Settings):
+    ids = ExternalIds(tmdb=777, imdb="tt0000777", tvdb=7770)
+    with respx.mock() as router:
+        router.get(f"{API}/media/sh1/children").mock(
+            return_value=httpx.Response(200, json=load("children.json"))
+        )
+        source = TracearrSource(settings, sleep=FakeSleep())
+        seasons = await source.show_seasons("sh1", ids, "Example Show")
+        assert await source.seasons() == []
+        await source.aclose()
+    assert [(s.season, s.episode_count) for s in seasons] == [(1, 8), (2, 6)]
+    assert all(
+        s.source == "tracearr" and s.show_ids == ids and s.show_title == "Example Show" and s.poster is None
+        for s in seasons
+    )
+
+
+async def test_retries_after_429_and_paces_on_low_remaining(settings: Settings):
+    sleep = FakeSleep()
+    with respx.mock() as router:
+        router.get(f"{API}/users").mock(
+            side_effect=[
+                httpx.Response(429, headers={"Retry-After": "2"}),
+                httpx.Response(
+                    200,
+                    json=load("users_page2.json"),
+                    headers={"x-ratelimit-remaining": "3", "x-ratelimit-reset": "7"},
+                ),
+            ]
+        )
+        source = TracearrSource(settings, sleep=sleep)
+        accounts = await source.accounts()
+        await source.aclose()
+    assert [a.username for a in accounts] == ["bob"]
+    assert sleep.calls == [2, 8]
+
+
+async def test_gives_up_after_three_429(settings: Settings):
+    sleep = FakeSleep()
+    with respx.mock() as router:
+        route = router.get(f"{API}/users").mock(
+            return_value=httpx.Response(429, headers={"x-ratelimit-reset": "4"})
+        )
+        source = TracearrSource(settings, sleep=sleep)
+        with pytest.raises(httpx.HTTPStatusError):
+            await source.accounts()
+        await source.aclose()
+    assert route.call_count == 4
+    assert sleep.calls == [4, 4, 4]
+
+
+async def test_bearer_header(settings: Settings):
+    with respx.mock() as router:
+        route = router.get(f"{API}/users").mock(
+            return_value=httpx.Response(200, json=load("users_page2.json"))
+        )
+        source = TracearrSource(settings, sleep=FakeSleep())
+        await source.accounts()
+        await source.aclose()
+    assert route.calls.last.request.headers["Authorization"] == "Bearer tracearr-key"
+
+
+def test_build_sources_includes_tracearr(settings: Settings):
+    only = replace(settings, jellyfin_url=None, jellyfin_apikey=None, plex_url=None, plex_token=None)
+    assert [s.name for s in build_sources(only)] == ["tracearr"]
+
+
+async def test_client_ownership(settings: Settings):
+    client = httpx.AsyncClient()
+    source = TracearrSource(settings, client=client)
+    await source.aclose()
+    assert not client.is_closed
+    await client.aclose()

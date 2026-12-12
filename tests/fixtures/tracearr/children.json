@@ -1,0 +1,5 @@
+{"data": [
+ {"id": "se0", "media_type": "season", "season_number": 0, "episode_count": 2, "title": "Specials", "imdb_id": null, "tmdb_id": null, "tvdb_id": null, "show_media_id": "sh1"},
+ {"id": "se1", "media_type": "season", "season_number": 1, "episode_count": 8, "title": "Season 1", "imdb_id": null, "tmdb_id": null, "tvdb_id": null, "show_media_id": "sh1"},
+ {"id": "se2", "media_type": "season", "season_number": 2, "episode_count": 6, "title": "Season 2", "imdb_id": null, "tmdb_id": null, "tvdb_id": null, "show_media_id": "sh1"}
+]}

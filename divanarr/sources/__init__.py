@@ -29,5 +29,8 @@ def build_sources(settings: Settings) -> list[Source]:
         from divanarr.sources.plex import PlexSource
 
         sources.append(PlexSource(settings))
-    # Task 6 fills in: if settings.has_tracearr: from divanarr.sources.tracearr import TracearrSource
+    if settings.has_tracearr:
+        from divanarr.sources.tracearr import TracearrSource
+
+        sources.append(TracearrSource(settings))
     return sources

@@ -1,0 +1,7 @@
+{"data": [
+ {"id": "u-alice", "username": "alice", "identity_name": null, "email": null, "plex_account_id": "11",
+  "accounts": [{"server_id": "s1", "server_type": "plex", "server_user_id": "11", "external_user_id": "11", "username": "alice", "removed_at": "2026-01-01T00:00:00Z"},
+               {"server_id": "s2", "server_type": "jellyfin", "server_user_id": "j1", "external_user_id": "j1", "username": "alice", "removed_at": null}]},
+ {"id": "u-ghost", "username": "ghost", "identity_name": null, "email": null, "plex_account_id": null,
+  "accounts": [{"server_id": "s1", "server_type": "plex", "server_user_id": "99", "external_user_id": "99", "username": "ghost", "removed_at": "2026-02-01T00:00:00Z"}]}
+], "meta": {"nextCursor": "c2", "pageSize": 100}}

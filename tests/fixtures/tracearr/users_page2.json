@@ -1,0 +1,4 @@
+{"data": [
+ {"id": "u-bob", "username": "bob", "identity_name": "Bob", "email": null, "plex_account_id": null,
+  "accounts": [{"server_id": "s1", "server_type": "plex", "server_user_id": "12", "external_user_id": "12", "username": "bob", "removed_at": null}]}
+], "meta": {"nextCursor": null, "pageSize": 100}}
