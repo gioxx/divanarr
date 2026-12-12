@@ -21,7 +21,7 @@ HISTORY_PAGE_SIZE = 1000
 MAX_HISTORY_PAGES = 50
 REDIRECT_URI = "urn:ietf:wg:oauth:2.0:oob"
 
-ErrorKind = Literal["auth", "rate", "server", "network", "bad_request"]
+ErrorKind = Literal["auth", "rate", "server", "network", "bad_request", "history_too_large"]
 DeviceState = Literal["pending", "slow_down", "expired", "denied"]
 _POLL_STATES: dict[int, DeviceState] = {
     400: "pending",
@@ -208,21 +208,30 @@ class TraktClient:
         return self._json(resp)
 
     async def history(
-        self, tokens: Tokens, kind: Literal["movies", "episodes"]
+        self,
+        tokens: Tokens,
+        kind: Literal["movies", "episodes"],
+        start_at: datetime | None = None,
     ) -> list[dict[str, Any]]:
+        """The whole history from `start_at` on; never truncated.
+
+        More than `MAX_HISTORY_PAGES` pages raises `history_too_large`.
+        """
+        params: dict[str, Any] = {"limit": HISTORY_PAGE_SIZE}
+        if start_at is not None:
+            params["start_at"] = start_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         rows: list[dict[str, Any]] = []
         page, page_count = 1, 1
-        while page <= min(page_count, MAX_HISTORY_PAGES):
+        while page <= page_count:
             resp = await self._send(
-                "GET",
-                f"/sync/history/{kind}",
-                tokens,
-                params={"page": page, "limit": HISTORY_PAGE_SIZE},
+                "GET", f"/sync/history/{kind}", tokens, params={"page": page, **params}
             )
             rows.extend(self._json(resp))
             try:
                 page_count = int(resp.headers["x-pagination-page-count"])
             except (KeyError, ValueError):
                 page_count = 1
+            if page_count > MAX_HISTORY_PAGES:
+                raise TraktError("history_too_large")
             page += 1
         return rows

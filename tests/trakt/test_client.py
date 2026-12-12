@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -200,13 +200,37 @@ async def test_history_follows_pagination(tsettings: Settings):
     assert all(p["limit"] == "1000" for p in pages)
 
 
-async def test_history_capped_at_50_pages(tsettings: Settings):
+async def test_history_over_page_cap_raises(tsettings: Settings):
     with respx.mock() as router:
         route = router.get(f"{API}/sync/history/episodes").mock(
-            return_value=httpx.Response(200, json=[{"id": 1}], headers={"X-Pagination-Page-Count": "500"})
+            return_value=httpx.Response(200, json=[{"id": 1}], headers={"X-Pagination-Page-Count": "51"})
+        )
+        with pytest.raises(TraktError) as err:
+            await make(tsettings).history(TOKENS, "episodes")
+    assert err.value.kind == "history_too_large"
+    assert route.call_count == 1  # never a silently truncated history
+
+
+async def test_history_at_page_cap_is_read_whole(tsettings: Settings):
+    with respx.mock() as router:
+        route = router.get(f"{API}/sync/history/episodes").mock(
+            return_value=httpx.Response(200, json=[{"id": 1}], headers={"X-Pagination-Page-Count": "50"})
         )
         rows = await make(tsettings).history(TOKENS, "episodes")
     assert route.call_count == 50 and len(rows) == 50
+
+
+async def test_history_sends_start_at(tsettings: Settings):
+    start = datetime(2026, 3, 1, 20, 0, tzinfo=timezone(timedelta(hours=2)))
+    with respx.mock() as router:
+        route = router.get(f"{API}/sync/history/movies").mock(
+            return_value=httpx.Response(200, json=[])
+        )
+        await make(tsettings).history(TOKENS, "movies", start_at=start)
+        await make(tsettings).history(TOKENS, "movies")
+    first, second = (c.request.url.params for c in route.calls)
+    assert first["start_at"] == "2026-03-01T18:00:00.000Z"
+    assert "start_at" not in second
 
 
 async def test_secrets_not_in_error_text(tsettings: Settings):

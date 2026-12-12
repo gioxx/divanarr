@@ -12,7 +12,7 @@ from divanarr.db import Repo, connect, migrate
 from divanarr.models import ExternalIds, SourceAccount, WatchFact
 from divanarr.people import PeopleService
 from divanarr.trakt.client import Tokens, TraktClient, TraktError
-from divanarr.trakt.store import TokenKeeper, TraktStore
+from divanarr.trakt.store import SentEntry, TokenKeeper, TraktStore
 from divanarr.trakt.sync import AccountResult, TraktSyncer, backlog_key
 
 API = "https://trakt.example.local"
@@ -92,13 +92,6 @@ def ok_response(request: httpx.Request) -> httpx.Response:
     return httpx.Response(201, json={"added": {}, "not_found": {"movies": [], "shows": []}})
 
 
-def ledger_rows(repo: Repo, account_id: int) -> list[dict]:
-    rows = repo._conn.execute(
-        "SELECT * FROM trakt_sent WHERE account_id = ? ORDER BY id", (account_id,)
-    ).fetchall()
-    return [{**dict(r), "counts": json.loads(r["counts"])} for r in rows]
-
-
 def mock_history(router, movies=(), episodes=()) -> None:
     router.get(f"{HISTORY}/movies").mock(return_value=httpx.Response(200, json=list(movies)))
     router.get(f"{HISTORY}/episodes").mock(return_value=httpx.Response(200, json=list(episodes)))
@@ -123,6 +116,20 @@ def backlog_state(store: TraktStore, acc: int) -> str:
     return account.backlog_state
 
 
+def ledger(store: TraktStore, acc: int) -> list[SentEntry]:
+    return store.sent_for(acc)
+
+
+def keys(preview) -> set[frozenset[str]]:
+    return {backlog_key(c) for c in preview}
+
+
+async def preview_of(syncer: TraktSyncer, acc: int, **history):
+    with respx.mock() as router:
+        mock_history(router, **history)
+        return await syncer.preview_backlog(acc)
+
+
 async def test_preview_sends_nothing(repo, store, syncer):
     seed_alice(repo)
     repo.replace_facts("jellyfin:alice", [movie(1), movie(2, watched_at=OLDER)])
@@ -135,30 +142,72 @@ async def test_preview_sends_nothing(repo, store, syncer):
 
     assert post.call_count == 0
     assert [c.title for c in preview] == ["Movie 2", "Movie 1"]  # sorted by watched_at
-    assert ledger_rows(repo, acc) == []
+    assert ledger(store, acc) == []
     assert backlog_state(store, acc) == "pending"
+
+
+async def test_preview_works_on_a_disabled_account(repo, store, syncer):
+    seed_alice(repo)
+    repo.replace_facts("jellyfin:alice", [movie(1)])
+    acc = add_account(store, enabled=False)
+    assert [c.title for c in await preview_of(syncer, acc)] == ["Movie 1"]
+
+
+async def test_preview_bounds_the_history_fetch(repo, store, syncer):
+    seed_alice(repo)
+    repo.replace_facts("jellyfin:alice", [movie(1), movie(2, watched_at=OLDER), episode(100, 1, 1)])
+    acc = add_account(store)
+
+    with respx.mock() as router:
+        movies = router.get(f"{HISTORY}/movies").mock(return_value=httpx.Response(200, json=[]))
+        episodes = router.get(f"{HISTORY}/episodes").mock(return_value=httpx.Response(200, json=[]))
+        await syncer.preview_backlog(acc)
+
+    # The oldest candidate's date minus one day.
+    for route in (movies, episodes):
+        assert route.calls.last.request.url.params["start_at"] == "2026-02-28T20:00:00.000Z"
+
+
+async def test_preview_without_candidates_skips_the_history_fetch(repo, store, syncer):
+    seed_alice(repo)
+    repo.replace_facts("jellyfin:alice", [movie(1, watched_at=D)])  # after the baseline only
+    acc = add_account(store)
+    with respx.mock(assert_all_called=False) as router:
+        mock_history(router)
+        assert await syncer.preview_backlog(acc) == []
+        assert not any(route.called for route in router.routes)
+
+
+async def test_preview_history_too_large_raises_and_writes_nothing(repo, store, syncer):
+    seed_alice(repo)
+    repo.replace_facts("jellyfin:alice", [movie(1), movie(2)])
+    acc = add_account(store)
+
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{HISTORY}/movies").mock(
+            return_value=httpx.Response(
+                200, json=[trakt_movie(tmdb=1)], headers={"X-Pagination-Page-Count": "51"}
+            )
+        )
+        router.get(f"{HISTORY}/episodes").mock(return_value=httpx.Response(200, json=[]))
+        with pytest.raises(TraktError) as err:
+            await syncer.preview_backlog(acc)
+
+    assert err.value.kind == "history_too_large"
+    assert ledger(store, acc) == []
 
 
 async def test_preview_drops_titles_already_on_trakt_and_records_them(repo, store, syncer):
     seed_alice(repo)
-    repo.replace_facts(
-        "jellyfin:alice",
-        [movie(1), movie(2, imdb="tt0000002"), movie(3), episode(100, 1, 1), episode(100, 1, 2),
-         episode(200, 1, 1)],
-    )
+    held_facts = [movie(1), movie(2, imdb="tt0000002"), episode(100, 1, 1),
+                  episode(100, 1, 2), episode(200, 1, 1)]
+    repo.replace_facts("jellyfin:alice", held_facts)
     acc = add_account(store)
-    # An auto run holds every pre-baseline title as a baseline row; then movie 3
-    # goes back to an unrecorded state, so both candidate shapes are covered.
-    with respx.mock() as router:
-        await syncer.run(acc)
-    held = {r["id"]: r for r in ledger_rows(repo, acc)}
-    assert {r["origin"] for r in held.values()} == {"baseline"}
-    movie3 = next(i for i, r in held.items() if r["kind"] == "movie" and
-                  repo._conn.execute("SELECT 1 FROM trakt_sent_tokens WHERE sent_id = ? "
-                                     "AND token = 'movie|tmdb:3'", (i,)).fetchone())
-    repo._conn.execute("DELETE FROM trakt_sent_tokens WHERE sent_id = ?", (movie3,))
-    repo._conn.execute("DELETE FROM trakt_sent WHERE id = ?", (movie3,))
-    repo._conn.commit()
+    with respx.mock():
+        await syncer.run(acc)  # holds the five pre-baseline titles as baseline rows
+    assert [e.origin for e in ledger(store, acc)] == ["baseline"] * 5
+    # Movie 3 arrives after that run: an unrecorded pre-baseline title.
+    repo.replace_facts("jellyfin:alice", [*held_facts, movie(3)])
 
     with respx.mock(assert_all_called=False) as router:
         post = router.post(HISTORY).mock(side_effect=ok_response)
@@ -174,18 +223,18 @@ async def test_preview_drops_titles_already_on_trakt_and_records_them(repo, stor
                   for c in preview) == [
         "1x1:['show|tvdb:100']", "1x1:['show|tvdb:200']", "Movie 1",
     ]
-    rows = ledger_rows(repo, acc)
-    trakt = [r for r in rows if r["origin"] == "trakt"]
-    assert len(trakt) == 3  # movie 2 and S1E2 relabelled, movie 3 recorded
-    assert sorted((r["kind"], r["season"], r["episode"]) for r in trakt) == [
-        ("episode", 1, 2), ("movie", None, None), ("movie", None, None),
+    rows = ledger(store, acc)
+    trakt = [e for e in rows if e.origin == "trakt"]
+    # Movie 2 and S1E2 relabelled, movie 3 recorded.
+    assert sorted((e.kind, e.season, e.episode, sorted(e.tokens)) for e in trakt) == [
+        ("episode", 1, 2, ["show|tvdb:100"]),
+        ("movie", None, None, ["movie|imdb:tt0000002", "movie|tmdb:2"]),
+        ("movie", None, None, ["movie|tmdb:3"]),
     ]
     assert len(rows) == 6  # the relabelled rows were not duplicated
 
     # Titles recorded as already on Trakt are never proposed again.
-    with respx.mock() as router:
-        mock_history(router)
-        again = await syncer.preview_backlog(acc)
+    again = await preview_of(syncer, acc)
     assert sorted(c.title for c in again) == ["Episode 1", "Episode 1", "Movie 1"]
 
 
@@ -200,42 +249,32 @@ async def test_preview_trakt_error_raises_and_writes_nothing(repo, store, syncer
         with pytest.raises(TraktError):
             await syncer.preview_backlog(acc)
 
-    assert ledger_rows(repo, acc) == []
+    assert ledger(store, acc) == []
 
 
 async def test_send_backlog_respects_exclusions_and_marks_done(repo, store, syncer):
     seed_alice(repo)
-    repo.replace_facts(
-        "jellyfin:alice",
-        [movie(1), movie(2), episode(100, 1, 1), episode(100, 1, 2), movie(3)],
-    )
+    held_facts = [movie(1), movie(2), episode(100, 1, 2)]
+    repo.replace_facts("jellyfin:alice", held_facts)
     acc = add_account(store, enabled=False)  # an explicit action works on a disabled account
     with respx.mock():
-        await syncer.run(acc)  # holds movie 1 and S1E2 ... everything pre-baseline
-    # Movie 3 and S1E1 lose their baseline rows: unrecorded pre-baseline titles.
-    for token, kind_filter in (("movie|tmdb:3", None), ("show|tvdb:100", (1, 1))):
-        for r in ledger_rows(repo, acc):
-            has = repo._conn.execute(
-                "SELECT 1 FROM trakt_sent_tokens WHERE sent_id = ? AND token = ?", (r["id"], token)
-            ).fetchone()
-            if has and (kind_filter is None or (r["season"], r["episode"]) == kind_filter):
-                repo._conn.execute("DELETE FROM trakt_sent_tokens WHERE sent_id = ?", (r["id"],))
-                repo._conn.execute("DELETE FROM trakt_sent WHERE id = ?", (r["id"],))
-    repo._conn.commit()
+        await syncer.run(acc)  # holds movie 1, movie 2 and S1E2 as baseline rows
+    # Movie 3 and S1E1 arrive later: unrecorded pre-baseline titles.
+    repo.replace_facts("jellyfin:alice", [*held_facts, movie(3), episode(100, 1, 1)])
 
-    with respx.mock() as router:
-        mock_history(router)
-        preview = await syncer.preview_backlog(acc)
+    preview = await preview_of(syncer, acc)
     by_name = {(c.title, c.season, c.episode): c for c in preview}
     assert set(by_name) == {("Movie 1", None, None), ("Movie 2", None, None),
                             ("Movie 3", None, None), ("Episode 1", 1, 1), ("Episode 2", 1, 2)}
+    held = {e.id for e in ledger(store, acc)}
+    assert {by_name[("Movie 2", None, None)].ledger_id} <= held
     exclude = {backlog_key(by_name[("Movie 2", None, None)]),  # held row
                backlog_key(by_name[("Movie 3", None, None)]),  # unrecorded
                backlog_key(by_name[("Episode 1", 1, 1)])}  # unrecorded episode
 
     with respx.mock() as router:
         route = router.post(HISTORY).mock(side_effect=ok_response)
-        result = await syncer.send_backlog(acc, exclude)
+        result = await syncer.send_backlog(acc, keys(preview), exclude)
 
     assert route.call_count == 1
     sent = json.loads(route.calls.last.request.content)
@@ -249,15 +288,36 @@ async def test_send_backlog_respects_exclusions_and_marks_done(repo, store, sync
     run = store.last_runs(acc)[0]
     assert run["ok"] is True and (run["sent_movies"], run["sent_episodes"]) == (1, 1)
 
-    rows = ledger_rows(repo, acc)
+    rows = ledger(store, acc)
     assert len(rows) == 5
-    assert all(r["origin"] == "backlog" or "_excluded" in r["counts"] for r in rows)
-    excluded = [r for r in rows if "_excluded" in r["counts"]]
+    assert all(e.origin == "backlog" or "_excluded" in e.counts for e in rows)
+    excluded = [e for e in rows if "_excluded" in e.counts]
     assert len(excluded) == 3
-    assert {r["counts"]["_excluded"] for r in excluded} == {1}
+    assert {e.counts["_excluded"] for e in excluded} == {1}
     # The held movie 2 keeps its row (only the counts change); the others are new backlog rows.
-    assert sorted(r["origin"] for r in excluded) == ["backlog", "backlog", "baseline"]
-    assert {r["sent_at"] for r in rows if r["origin"] == "backlog"} == {"2026-12-12T10:00:00+00:00"}
+    assert sorted(e.origin for e in excluded) == ["backlog", "backlog", "baseline"]
+    assert {e.sent_at for e in rows if e.origin == "backlog"} == {NOW}
+
+
+async def test_send_backlog_ignores_titles_not_previewed(repo, store, syncer):
+    seed_alice(repo)
+    repo.replace_facts("jellyfin:alice", [movie(1)])
+    acc = add_account(store)
+    preview = await preview_of(syncer, acc)
+    # A new pre-baseline title shows up between the preview and the send.
+    repo.replace_facts("jellyfin:alice", [movie(1), movie(4)])
+
+    with respx.mock() as router:
+        route = router.post(HISTORY).mock(side_effect=ok_response)
+        result = await syncer.send_backlog(acc, keys(preview), set())
+
+    assert [m["ids"] for m in json.loads(route.calls.last.request.content)["movies"]] == [
+        {"tmdb": 1}
+    ]
+    assert (result.ok, result.sent_movies) == (True, 1)
+    assert backlog_state(store, acc) == "pending"  # movie 4 still waits for a preview
+    assert [sorted(e.tokens) for e in ledger(store, acc)] == [["movie|tmdb:1"]]
+    assert [c.title for c in await preview_of(syncer, acc)] == ["Movie 4"]
 
 
 async def test_excluded_titles_not_proposed_again(repo, store, syncer):
@@ -265,19 +325,18 @@ async def test_excluded_titles_not_proposed_again(repo, store, syncer):
     repo.replace_facts("jellyfin:alice", [movie(1), movie(2), episode(100, 1, 1)])
     acc = add_account(store)
 
-    with respx.mock() as router:
-        mock_history(router)
-        preview = await syncer.preview_backlog(acc)
+    preview = await preview_of(syncer, acc)
     exclude = {backlog_key(c) for c in preview if c.title != "Movie 1"}
     with respx.mock() as router:
         router.post(HISTORY).mock(side_effect=ok_response)
-        await syncer.send_backlog(acc, exclude)
+        await syncer.send_backlog(acc, keys(preview), exclude)
+    assert backlog_state(store, acc) == "done"
 
     with respx.mock(assert_all_called=False) as router:
         post = router.post(HISTORY).mock(side_effect=ok_response)
         mock_history(router)
         assert await syncer.preview_backlog(acc) == []
-        result = await syncer.send_backlog(acc, set())
+        result = await syncer.send_backlog(acc, keys(preview), set())
         assert result.sent_movies == result.sent_episodes == 0
         assert post.call_count == 0
         # Nor does an auto run pick them up.
@@ -289,15 +348,13 @@ async def test_backlog_key_distinguishes_episodes_of_the_same_show(repo, store, 
     seed_alice(repo)
     repo.replace_facts("jellyfin:alice", [episode(100, 1, 1), episode(100, 1, 2), episode(200, 1, 1)])
     acc = add_account(store)
-    with respx.mock() as router:
-        mock_history(router)
-        preview = await syncer.preview_backlog(acc)
+    preview = await preview_of(syncer, acc)
     target = next(c for c in preview if c.episode == 2)
     assert "s1e2" in backlog_key(target)
 
     with respx.mock() as router:
         route = router.post(HISTORY).mock(side_effect=ok_response)
-        await syncer.send_backlog(acc, {backlog_key(target)})
+        await syncer.send_backlog(acc, keys(preview), {backlog_key(target)})
 
     sent = json.loads(route.calls.last.request.content)
     episodes = sorted(
@@ -313,6 +370,7 @@ async def test_send_backlog_failure_keeps_accepted_chunks_and_stays_pending(repo
         "jellyfin:alice", [movie(n, watched_at=OLD + timedelta(minutes=n)) for n in range(1, 151)]
     )
     acc = add_account(store)
+    preview = await preview_of(syncer, acc)
     calls = {"n": 0}
 
     def flaky(request: httpx.Request) -> httpx.Response:
@@ -321,16 +379,59 @@ async def test_send_backlog_failure_keeps_accepted_chunks_and_stays_pending(repo
 
     with respx.mock() as router:
         router.post(HISTORY).mock(side_effect=flaky)
-        result = await syncer.send_backlog(acc, {frozenset({"movie|tmdb:150"})})
+        result = await syncer.send_backlog(acc, keys(preview), {frozenset({"movie|tmdb:150"})})
 
     assert result.ok is False and result.error == "server:500"
     assert result.sent_movies == 100
-    rows = ledger_rows(repo, acc)
+    rows = ledger(store, acc)
     assert len(rows) == 100  # the first chunk only; the excluded title is not written
-    assert {r["origin"] for r in rows} == {"backlog"}
+    assert {e.origin for e in rows} == {"backlog"}
     assert backlog_state(store, acc) == "pending"
     run = store.last_runs(acc)[0]
     assert run["ok"] is False and run["error"] == "server:500" and run["sent_movies"] == 100
+
+
+async def test_send_backlog_internal_error_keeps_the_real_sent_count(repo, store, syncer, monkeypatch):
+    seed_alice(repo)
+    repo.replace_facts("jellyfin:alice", [movie(1), movie(2)])
+    acc = add_account(store)
+    preview = await preview_of(syncer, acc)
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(store, "set_backlog_state", broken)  # fails after the POST
+    with respx.mock() as router:
+        router.post(HISTORY).mock(side_effect=ok_response)
+        result = await syncer.send_backlog(acc, keys(preview), set())
+
+    assert result.ok is False and result.error == "internal:None"
+    assert result.sent_movies == 2
+    assert store.last_runs(acc)[0]["sent_movies"] == 2
+
+
+async def test_run_internal_error_keeps_the_real_sent_count(repo, store, syncer, monkeypatch):
+    seed_alice(repo)
+    repo.replace_facts("jellyfin:alice", [movie(1, watched_at=D), movie(9)])  # movie 9 is held
+    acc = add_account(store)
+    # Recording the hold fails after movie 1 was POSTed and committed.
+    monkeypatch.setattr(store, "record_sent", _fail_on_baseline(store.record_sent))
+    with respx.mock() as router:
+        router.post(HISTORY).mock(side_effect=ok_response)
+        result = await syncer.run(acc)
+
+    assert result[acc].ok is False and result[acc].error == "internal:None"
+    assert result[acc].sent_movies == 1
+    assert store.last_runs(acc)[0]["sent_movies"] == 1
+
+
+def _fail_on_baseline(record_sent):
+    def wrapper(account_id, entries):
+        if any(e.origin == "baseline" for e in entries):
+            raise RuntimeError("boom")
+        return record_sent(account_id, entries)
+
+    return wrapper
 
 
 async def test_auto_sync_never_sends_before_baseline_even_when_pending(repo, store, syncer):
@@ -350,12 +451,11 @@ async def test_auto_sync_never_sends_before_baseline_even_when_pending(repo, sto
         assert sorted(first[acc].skipped) == [
             ("Movie 1", "before_baseline"), ("Show S01E01", "before_baseline")
         ]
-        held = [r for r in ledger_rows(repo, acc) if r["origin"] == "baseline"]
-        assert len(held) == 2
+        assert sorted(e.origin for e in ledger(store, acc)) == ["baseline", "baseline", "sync"]
 
         second = await syncer.run(acc)
         assert route.call_count == 1  # the held titles are never sent automatically
         assert (second[acc].sent_movies, second[acc].sent_episodes) == (0, 0)
 
     assert backlog_state(store, acc) == "pending"
-    assert len(ledger_rows(repo, acc)) == 3
+    assert len(ledger(store, acc)) == 3
