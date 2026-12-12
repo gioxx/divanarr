@@ -13,6 +13,7 @@ from divanarr.trakt.client import Tokens, TraktClient
 
 SOURCE_PEOPLE_KEY = "trakt.source_people"
 REFRESH_MARGIN = timedelta(seconds=60)
+MAX_RUNS = 50  # run records kept per account
 
 
 @dataclass
@@ -145,8 +146,8 @@ class TraktStore:
             )
 
     def delete_account(self, account_id: int) -> None:
+        """Delete the account; the schema cascades its rules, ledger and runs."""
         with self._repo.transaction():
-            self._conn.execute("DELETE FROM trakt_runs WHERE account_id = ?", (account_id,))
             self._conn.execute("DELETE FROM trakt_accounts WHERE id = ?", (account_id,))
 
     def rules(self, account_id: int) -> dict[tuple[str, str], bool]:
@@ -257,6 +258,11 @@ class TraktStore:
                     skipped,
                     error,
                 ),
+            )
+            self._conn.execute(
+                "DELETE FROM trakt_runs WHERE account_id = ? AND id NOT IN "
+                "(SELECT id FROM trakt_runs WHERE account_id = ? ORDER BY id DESC LIMIT ?)",
+                (account_id, account_id, MAX_RUNS),
             )
 
     def last_runs(self, account_id: int, limit: int = 10) -> list[dict[str, Any]]:

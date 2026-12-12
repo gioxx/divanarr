@@ -170,3 +170,64 @@ async def test_token_keeper_persists_before_return(store: TraktStore) -> None:
     await keeper.fresh(account)
     saved = store.get_account(acc_id)
     assert saved is not None and saved.tokens.access_token == "access-new"
+
+
+def _count(repo: Repo, table: str) -> int:
+    return repo.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+
+
+def test_deleting_an_account_cascades_everything(repo: Repo, store: TraktStore) -> None:
+    keep = store.add_account("bob", tokens("b"), BASELINE)
+    store.record_run(keep, True, 0, 0, "[]", None)
+    for delete in (store.delete_account, None):
+        acc = store.add_account("alice", tokens("a"), BASELINE)
+        store.set_rule(acc, "movie", frozenset({"movie|tmdb:1"}), True)
+        store.record_sent(acc, [entry("movie|tmdb:1"), entry("movie|tmdb:2")])
+        store.record_run(acc, True, 1, 0, "[]", None)
+        if delete is not None:
+            delete(acc)
+        else:  # the schema alone cascades, without the store's help
+            with repo.transaction():
+                repo.conn.execute("DELETE FROM trakt_accounts WHERE id = ?", (acc,))
+        assert store.get_account(acc) is None
+        assert store.rules(acc) == {} and store.sent_for(acc) == []
+        assert (_count(repo, "trakt_rules"), _count(repo, "trakt_sent")) == (0, 0)
+        assert _count(repo, "trakt_sent_tokens") == 0
+        assert store.last_runs(acc) == []
+        assert len(store.last_runs(keep)) == 1
+
+
+def test_record_run_keeps_the_last_50_per_account(store: TraktStore) -> None:
+    a = store.add_account("alice", tokens("a"), BASELINE)
+    b = store.add_account("bob", tokens("b"), BASELINE)
+    store.record_run(b, True, 0, 0, "[]", None)
+    for n in range(55):
+        store.record_run(a, True, n, 0, "[]", None)
+    runs = store.last_runs(a, 100)
+    assert len(runs) == 50
+    assert [r["sent_movies"] for r in runs] == list(range(54, 4, -1))
+    assert len(store.last_runs(b, 100)) == 1
+
+
+def test_trakt_schema_constraints(repo: Repo) -> None:
+    import sqlite3
+
+    conn = repo.conn
+    conn.execute(
+        "INSERT INTO trakt_accounts (username, access_token, refresh_token, expires_at, baseline_at) "
+        "VALUES ('x', 'a', 'r', '2026-01-01', '2026-01-01')"
+    )
+    for sql in (
+        "INSERT INTO trakt_rules (account_id, kind, token, send) VALUES (NULL, 'movie', 't', 1)",
+        "INSERT INTO trakt_rules (account_id, kind, token, send) VALUES (1, NULL, 't', 1)",
+        "INSERT INTO trakt_runs (account_id, started_at) VALUES (NULL, '2026-01-01')",
+        "INSERT INTO trakt_runs (account_id, started_at) VALUES (99, '2026-01-01')",
+    ):
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(sql)
+    conn.rollback()
+    indexes = {r["name"]: r["tbl_name"] for r in conn.execute("SELECT name, tbl_name FROM sqlite_master WHERE type = 'index'")}
+    assert any(
+        table == "trakt_sent" and [c["name"] for c in conn.execute(f"PRAGMA index_info({name})")] == ["account_id"]
+        for name, table in indexes.items()
+    )

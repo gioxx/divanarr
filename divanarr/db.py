@@ -80,8 +80,8 @@ CREATE TABLE trakt_accounts (
     backlog_state TEXT NOT NULL DEFAULT 'none'
 );
 CREATE TABLE trakt_rules (
-    account_id INTEGER REFERENCES trakt_accounts(id) ON DELETE CASCADE,
-    kind TEXT CHECK(kind IN ('movie', 'show')),
+    account_id INTEGER NOT NULL REFERENCES trakt_accounts(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('movie', 'show')),
     token TEXT NOT NULL,
     send INTEGER NOT NULL,
     PRIMARY KEY (account_id, kind, token)
@@ -97,6 +97,7 @@ CREATE TABLE trakt_sent (
     origin TEXT NOT NULL,
     sent_at TEXT NOT NULL
 );
+CREATE INDEX idx_trakt_sent_account ON trakt_sent(account_id);
 CREATE TABLE trakt_sent_tokens (
     sent_id INTEGER REFERENCES trakt_sent(id) ON DELETE CASCADE,
     token TEXT NOT NULL
@@ -104,7 +105,7 @@ CREATE TABLE trakt_sent_tokens (
 CREATE INDEX idx_trakt_sent_tokens_token ON trakt_sent_tokens(token);
 CREATE TABLE trakt_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_id INTEGER,
+    account_id INTEGER NOT NULL REFERENCES trakt_accounts(id) ON DELETE CASCADE,
     started_at TEXT,
     ok INTEGER,
     sent_movies INTEGER,
@@ -185,6 +186,11 @@ class Repo:
         self._conn = conn
         self.lock = lock if lock is not None else threading.RLock()
         self._depth = 0
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        """The shared connection, for stores built on this repo. Hold `lock` to use it."""
+        return self._conn
 
     @contextlib.contextmanager
     def transaction(self) -> Iterator[None]:
