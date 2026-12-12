@@ -18,6 +18,7 @@ from divanarr.people import PeopleService
 from divanarr.posters import PosterCache
 from divanarr.refresh import Refresher
 from divanarr.sources import Source, build_sources
+from divanarr.sources.tracearr_events import TracearrEvents
 from divanarr.trakt.client import TraktClient
 from divanarr.trakt.store import TokenKeeper, TraktStore
 from divanarr.trakt.sync import TraktSyncer
@@ -100,7 +101,16 @@ def create_app(
             repo, people, active_sources, on_done=lambda: _after_refresh(app)
         )
         state.posters = PosterCache(settings)
+        state.tracearr_events = None
+        if settings.has_tracearr and settings.trakt_events:
+
+            async def on_stopped() -> None:
+                await state.refresher.run()  # read at call time: a restore may rebind it
+
+            state.tracearr_events = TracearrEvents(settings, on_stopped)
         if start_background:
+            if state.tracearr_events is not None:
+                state.tasks.add(asyncio.create_task(state.tracearr_events.run()))
             state.tasks.add(asyncio.create_task(state.refresher.loop(settings.refresh_minutes)))
         try:
             yield
@@ -116,6 +126,8 @@ def create_app(
                 except Exception:
                     logger.exception("closing source %s failed", source.name)
             await state.posters.aclose()
+            if state.tracearr_events is not None:
+                await state.tracearr_events.aclose()
             if state.trakt_client is not None:
                 await state.trakt_client.aclose()
             with state.repo.lock:
