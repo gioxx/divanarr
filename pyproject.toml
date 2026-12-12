@@ -2,7 +2,7 @@
 name = "divanarr"
 version = "0.1.0"
 description = "Show what household members watched across Jellyfin, Plex and Tracearr"
-license = { text = "MIT" }
+license = { text = "AGPL-3.0-only" }
 requires-python = ">=3.12"
 
 [tool.pytest.ini_options]

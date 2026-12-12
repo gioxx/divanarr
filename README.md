@@ -123,4 +123,4 @@ JELLYFIN_URL=https://jellyfin.example.local JELLYFIN_APIKEY=key DATA_DIR=./data 
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+GNU Affero General Public License v3.0 only. See [LICENSE](LICENSE).
