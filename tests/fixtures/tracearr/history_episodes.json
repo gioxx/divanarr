@@ -1,0 +1,8 @@
+{"data": [
+ {"id": "p-ep", "media_type": "episode", "media_title": "Pilot", "show_title": "Example Show", "season_number": 1, "episode_number": 3, "year": 2018,
+  "started_at": "2026-12-11T20:00:00.000Z", "stopped_at": null, "watched": true, "media_id": "e1", "show_media_id": "sh1",
+  "imdb_id": "tt9999991", "tmdb_id": 9001, "tvdb_id": 9002, "user": {"id": "u-alice"}, "server_type": "plex"},
+ {"id": "p-orphan", "media_type": "episode", "media_title": "Lost", "show_title": "Orphan Show", "season_number": 2, "episode_number": 1, "year": null,
+  "started_at": "2026-12-11T21:00:00.000Z", "stopped_at": "2026-12-11T21:40:00.000Z", "watched": true, "media_id": "e2", "show_media_id": "sh-unknown",
+  "imdb_id": "tt9999992", "tmdb_id": 9003, "tvdb_id": 9004, "user": {"id": "u-bob"}, "server_type": "plex"}
+], "meta": {"nextCursor": null, "pageSize": 100}}

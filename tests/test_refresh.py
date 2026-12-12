@@ -1,11 +1,12 @@
 import asyncio
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from divanarr.db import Repo, connect, migrate
-from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
+from divanarr.models import ExternalIds, Play, SeasonInfo, SourceAccount, WatchFact
 from divanarr.people import PeopleService
 from divanarr.refresh import Refresher
 
@@ -76,9 +77,20 @@ class FakeTracearr(FakeSource):
         self.show_seasons_map = show_seasons_map
         self.show_season_calls: list[str] = []
         self.fail_show_seasons = False
+        self.fail_plays = False
+        self.plays_calls: list[tuple[datetime | None, dict]] = []
+        self.plays_result: list[Play] = []
+        self.watched_shows_calls = 0
 
     async def watched_shows(self, account):
+        self.watched_shows_calls += 1
         return list(self.shows)
+
+    async def plays(self, since, show_ids):
+        self.plays_calls.append((since, dict(show_ids)))
+        if self.fail_plays:
+            raise RuntimeError("history boom")
+        return list(self.plays_result)
 
     async def show_seasons(self, show_media_id, show_ids, show_title):
         self.show_season_calls.append(show_media_id)
@@ -279,3 +291,77 @@ async def test_database_error_records_failed_run_and_later_sources_still_run(rep
     titles = {f.account_id: f.title for f in repo.all_facts()}
     assert titles == {"jellyfin-alice": "Old", "plex-bob": "PB2"}
     assert done == [1, 1]
+
+
+def _play(play_id: str, started: datetime, ids: ExternalIds = ExternalIds()) -> Play:
+    return Play(
+        play_id=play_id, tracearr_user_id="u-alice", kind="episode", title="T",
+        show_title="S", year=None, ids=ids, show_media_id="m2", season=1, episode=1,
+        started_at=started, stopped_at=None, watched=True,
+    )
+
+
+async def test_refresher_fetches_plays_incrementally(repo):
+    tr = FakeTracearr(shows=[("m2", ExternalIds(tmdb=20), "Unknown")],
+                      show_seasons_map={"m2": [(1, 6)]})
+    latest = datetime(2026, 12, 10, 20, 0, tzinfo=UTC)
+    tr.plays_result = [_play("a", latest - timedelta(days=1)), _play("b", latest)]
+    refresher = _make(repo, [tr], [])
+    await refresher.run()
+    await refresher.run()
+    first, second = tr.plays_calls
+    assert first[0] is None
+    assert first[1] == {"m2": ExternalIds(tmdb=20)}
+    assert second[0] == latest - timedelta(days=2)
+    assert repo.last_runs()["tracearr-plays"]["ok"] is True
+    assert repo.last_runs()["tracearr-plays"]["facts"] == 2
+    assert {p.play_id for p in repo.all_plays()} == {"a", "b"}
+    assert tr.watched_shows_calls == 2  # once per run, shared by seasons and plays
+
+
+async def test_plays_failure_isolated(repo):
+    tr = FakeTracearr(shows=[("m2", ExternalIds(tmdb=20), "Unknown")],
+                      show_seasons_map={"m2": [(1, 6)]})
+    tr.fail_plays = True
+    done: list[int] = []
+    report = await _make(repo, [tr], done).run()
+    runs = repo.last_runs()
+    assert runs["tracearr-plays"]["ok"] is False
+    assert "history boom" in runs["tracearr-plays"]["error"]
+    assert runs["tracearr"]["ok"] is True and runs["tracearr-seasons"]["ok"] is True
+    assert report.per_source["tracearr"][0] is True
+    assert done == [1]
+
+
+async def test_plays_run_after_fallback_failure(repo):
+    tr = FakeTracearr(shows=[("m2", ExternalIds(tmdb=20), "Unknown")], show_seasons_map={})
+    tr.fail_show_seasons = True
+    await _make(repo, [tr], []).run()
+    assert repo.last_runs()["tracearr-seasons"]["ok"] is False
+    assert repo.last_runs()["tracearr-plays"]["ok"] is True
+
+
+async def test_plays_skipped_when_tracearr_accounts_fail(repo):
+    tr = FakeTracearr(shows=[], show_seasons_map={})
+    tr.fail_on = "accounts"
+    await _make(repo, [tr], []).run()
+    assert tr.plays_calls == []
+    assert "tracearr-plays" not in repo.last_runs()
+
+
+def test_upsert_plays_never_blanks_stored_ids(repo):
+    t = datetime(2026, 12, 10, 20, 0, tzinfo=UTC)
+    full = ExternalIds(tmdb=20, imdb="tt0000020")
+    repo.upsert_plays([_play("a", t, full)])
+    changed = replace(_play("a", t, ExternalIds()), title="Renamed", watched=False,
+                      stopped_at=t + timedelta(hours=1))
+    repo.upsert_plays([changed])
+    (stored,) = repo.all_plays()
+    assert stored.ids == full
+    assert stored.title == "Renamed" and stored.watched is False
+    assert stored.stopped_at == t + timedelta(hours=1)
+    repo.upsert_plays([_play("a", t, ExternalIds(tmdb=21))])
+    assert repo.all_plays()[0].ids == ExternalIds(tmdb=21)
+    assert repo.latest_play_started_at() == t
+    assert repo.plays_since(t + timedelta(seconds=1)) == []
+    assert [p.play_id for p in repo.plays_since(t)] == ["a"]

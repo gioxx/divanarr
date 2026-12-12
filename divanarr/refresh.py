@@ -5,7 +5,7 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from divanarr.db import Repo
 from divanarr.keys import TitleIndex
@@ -17,6 +17,8 @@ logger = logging.getLogger("divanarr.refresh")
 
 ERROR_MAX_LENGTH = 500
 FALLBACK_RUN_NAME = "tracearr-seasons"
+PLAYS_RUN_NAME = "tracearr-plays"
+PLAYS_OVERLAP = timedelta(days=2)
 
 
 @dataclass
@@ -93,7 +95,7 @@ class Refresher:
         self._people.sync_new_accounts()
         for source in self._sources:
             if hasattr(source, "watched_shows") and source.name in accounts_ok:
-                await self._tracearr_fallback(source, accounts_ok[source.name])
+                await self._tracearr_steps(source, accounts_ok[source.name])
         try:
             self._on_done()
         except Exception:
@@ -129,13 +131,47 @@ class Refresher:
         per_source[source.name] = (True, None, total)
         return accounts
 
-    async def _tracearr_fallback(self, source, accounts: list[SourceAccount]) -> None:
+    async def _tracearr_steps(self, source, accounts: list[SourceAccount]) -> None:
+        candidates: dict[str, tuple[ExternalIds, str]] = {}
         started = _now()
         try:
-            candidates: dict[str, tuple[ExternalIds, str]] = {}
             for account in accounts:
                 for media_id, ids, title in await source.watched_shows(account):
                     candidates.setdefault(media_id, (ids, title))
+        except Exception as exc:
+            logger.exception("tracearr show listing failed")
+            error = str(exc)[:ERROR_MAX_LENGTH]
+            self._repo.record_run(FALLBACK_RUN_NAME, started, _now(), False, error, 0)
+            if hasattr(source, "plays"):
+                self._repo.record_run(PLAYS_RUN_NAME, started, _now(), False, error, 0)
+            return
+        await self._tracearr_fallback(source, candidates)
+        if hasattr(source, "plays"):
+            await self._tracearr_plays(source, candidates)
+
+    async def _tracearr_plays(
+        self, source, candidates: dict[str, tuple[ExternalIds, str]]
+    ) -> None:
+        started = _now()
+        try:
+            latest = self._repo.latest_play_started_at()
+            since = None if latest is None else latest - PLAYS_OVERLAP
+            show_ids = {media_id: ids for media_id, (ids, _) in candidates.items()}
+            plays = await source.plays(since, show_ids)
+            with self._repo.transaction():
+                self._repo.upsert_plays(plays)
+                self._repo.record_run(PLAYS_RUN_NAME, started, _now(), True, None, len(plays))
+        except Exception as exc:
+            logger.exception("tracearr plays failed")
+            self._repo.record_run(
+                PLAYS_RUN_NAME, started, _now(), False, str(exc)[:ERROR_MAX_LENGTH], 0
+            )
+
+    async def _tracearr_fallback(
+        self, source, candidates: dict[str, tuple[ExternalIds, str]]
+    ) -> None:
+        started = _now()
+        try:
             direct: list[SeasonInfo] = [
                 s for s in self._repo.all_seasons() if s.source != "tracearr"
             ]

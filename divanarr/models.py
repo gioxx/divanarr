@@ -92,3 +92,20 @@ class SeasonInfo:
     episode_count: int
     source: Literal["jellyfin", "plex", "tracearr"]
     poster: str | None
+
+
+@dataclass(frozen=True)
+class Play:
+    play_id: str
+    tracearr_user_id: str
+    kind: MediaKind
+    title: str
+    show_title: str | None
+    year: int | None
+    ids: ExternalIds
+    show_media_id: str | None
+    season: int | None
+    episode: int | None
+    started_at: datetime
+    stopped_at: datetime | None
+    watched: bool

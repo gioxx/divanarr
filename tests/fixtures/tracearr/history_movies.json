@@ -1,0 +1,5 @@
+{"data": [
+ {"id": "p-movie", "media_type": "movie", "media_title": "Example Movie", "show_title": null, "season_number": null, "episode_number": null, "year": 2020,
+  "started_at": "2026-12-10T20:00:00.000Z", "stopped_at": "2026-12-10T21:50:00.000Z", "watched": true, "media_id": "m1", "show_media_id": null,
+  "imdb_id": "tt0000001", "tmdb_id": 101, "tvdb_id": null, "user": {"id": "u-alice"}, "server_type": "jellyfin"}
+], "meta": {"nextCursor": null, "pageSize": 100}}

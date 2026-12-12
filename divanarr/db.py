@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
-from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
+from divanarr.models import ExternalIds, Play, SeasonInfo, SourceAccount, WatchFact
 
 _MIGRATION_1 = """
 CREATE TABLE accounts (
@@ -321,6 +321,79 @@ class Repo:
             )
             for r in rows
         ]
+
+    def upsert_plays(self, plays: list[Play]) -> None:
+        rows = [
+            (
+                p.play_id, p.tracearr_user_id, p.kind, p.title, p.show_title, p.year,
+                p.ids.to_json(), p.show_media_id, p.season, p.episode,
+                _utc_iso(p.started_at),
+                _utc_iso(p.stopped_at) if p.stopped_at is not None else None,
+                int(p.watched), int(p.ids.is_empty()),
+            )
+            for p in plays
+        ]
+        with self.transaction():
+            self._conn.executemany(
+                """
+                INSERT INTO tracearr_plays (
+                    play_id, tracearr_user_id, kind, title, show_title, year, ids,
+                    show_media_id, season, episode, started_at, stopped_at, watched
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(play_id) DO UPDATE SET
+                    tracearr_user_id = excluded.tracearr_user_id,
+                    kind = excluded.kind,
+                    title = excluded.title,
+                    show_title = excluded.show_title,
+                    year = excluded.year,
+                    ids = CASE WHEN ? THEN tracearr_plays.ids ELSE excluded.ids END,
+                    show_media_id = excluded.show_media_id,
+                    season = excluded.season,
+                    episode = excluded.episode,
+                    started_at = excluded.started_at,
+                    stopped_at = excluded.stopped_at,
+                    watched = excluded.watched
+                """,
+                rows,
+            )
+
+    @staticmethod
+    def _play_from_row(r: sqlite3.Row) -> Play:
+        return Play(
+            play_id=r["play_id"],
+            tracearr_user_id=r["tracearr_user_id"],
+            kind=r["kind"],
+            title=r["title"] or "",
+            show_title=r["show_title"],
+            year=r["year"],
+            ids=ExternalIds.from_json(r["ids"]),
+            show_media_id=r["show_media_id"],
+            season=r["season"],
+            episode=r["episode"],
+            started_at=_parse_utc(r["started_at"]),
+            stopped_at=_parse_utc(r["stopped_at"]),
+            watched=bool(r["watched"]),
+        )
+
+    @_locked
+    def all_plays(self) -> list[Play]:
+        rows = self._conn.execute(
+            "SELECT * FROM tracearr_plays ORDER BY started_at, play_id"
+        ).fetchall()
+        return [self._play_from_row(r) for r in rows]
+
+    @_locked
+    def plays_since(self, since: datetime) -> list[Play]:
+        rows = self._conn.execute(
+            "SELECT * FROM tracearr_plays WHERE started_at >= ? ORDER BY started_at, play_id",
+            (_utc_iso(since),),
+        ).fetchall()
+        return [self._play_from_row(r) for r in rows]
+
+    @_locked
+    def latest_play_started_at(self) -> datetime | None:
+        row = self._conn.execute("SELECT MAX(started_at) AS m FROM tracearr_plays").fetchone()
+        return _parse_utc(row["m"])
 
     @_locked
     def kv_get(self, key: str, default: Any) -> Any:

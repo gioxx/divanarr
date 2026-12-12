@@ -285,3 +285,85 @@ async def test_rate_limit_sleeps_are_capped(settings: Settings):
         await source.accounts()
         await source.aclose()
     assert sleep.calls == [120, 120, 120]
+
+
+SHOW_IDS = {"sh1": ExternalIds(tmdb=777, imdb="tt0000777", tvdb=7770)}
+
+
+def mock_history(router: respx.MockRouter) -> respx.Route:
+    files = {"movie": "history_movies.json", "episode": "history_episodes.json"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=load(files[request.url.params["media_type"]]))
+
+    return router.get(f"{API}/history").mock(side_effect=handler)
+
+
+async def test_plays_maps_history_rows(settings: Settings):
+    with respx.mock() as router:
+        mock_history(router)
+        source = TracearrSource(settings, sleep=FakeSleep())
+        plays = await source.plays(None, SHOW_IDS)
+        await source.aclose()
+    movie, episode, _orphan = plays
+    assert movie.play_id == "p-movie"
+    assert movie.tracearr_user_id == "u-alice"
+    assert movie.kind == "movie"
+    assert movie.title == "Example Movie" and movie.year == 2020
+    assert movie.ids == ExternalIds(tmdb=101, imdb="tt0000001", tvdb=None)
+    assert movie.show_media_id is None and movie.season is None
+    assert movie.started_at == datetime(2026, 12, 10, 20, 0, tzinfo=UTC)
+    assert movie.stopped_at == datetime(2026, 12, 10, 21, 50, tzinfo=UTC)
+    assert movie.watched is True
+    assert episode.kind == "episode"
+    assert episode.title == "Pilot" and episode.show_title == "Example Show"
+    assert (episode.season, episode.episode) == (1, 3)
+    assert episode.stopped_at is None
+
+
+async def test_plays_episode_uses_show_ids_from_show_media_id(settings: Settings):
+    with respx.mock() as router:
+        mock_history(router)
+        source = TracearrSource(settings, sleep=FakeSleep())
+        _movie, episode, orphan = await source.plays(None, SHOW_IDS)
+        await source.aclose()
+    # the row's own episode-level ids must not leak in
+    assert episode.show_media_id == "sh1"
+    assert episode.ids == SHOW_IDS["sh1"]
+    assert orphan.show_media_id == "sh-unknown"
+    assert orphan.ids == ExternalIds()
+    assert orphan.ids.is_empty()
+
+
+async def test_plays_pages_with_since(settings: Settings):
+    page1 = load("history_movies.json")
+    page1["meta"]["nextCursor"] = "h2"
+    page2 = load("history_movies.json")
+    page2["data"][0]["id"] = "p-movie-2"
+    since = datetime(2026, 12, 8, 10, 0, tzinfo=UTC)
+    with respx.mock() as router:
+        route = router.get(f"{API}/history").mock(
+            side_effect=[
+                httpx.Response(200, json=page1),
+                httpx.Response(200, json=page2),
+                httpx.Response(200, json=load("history_episodes.json")),
+            ]
+        )
+        source = TracearrSource(settings, sleep=FakeSleep())
+        plays = await source.plays(since, SHOW_IDS)
+        await source.aclose()
+    params = [dict(c.request.url.params) for c in route.calls]
+    assert [p["media_type"] for p in params] == ["movie", "movie", "episode"]
+    assert all(p["watched"] == "true" and p["pageSize"] == "100" for p in params)
+    assert all(p["since"] == "2026-12-08T10:00:00+00:00" for p in params)
+    assert "cursor" not in params[0] and params[1]["cursor"] == "h2"
+    assert [p.play_id for p in plays] == ["p-movie", "p-movie-2", "p-ep", "p-orphan"]
+
+
+async def test_plays_without_since_sends_no_since(settings: Settings):
+    with respx.mock() as router:
+        route = mock_history(router)
+        source = TracearrSource(settings, sleep=FakeSleep())
+        await source.plays(None, {})
+        await source.aclose()
+    assert all("since" not in c.request.url.params for c in route.calls)

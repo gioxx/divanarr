@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 
 from divanarr.config import Settings
-from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
+from divanarr.models import ExternalIds, Play, SeasonInfo, SourceAccount, WatchFact
 from divanarr.posters import tracearr_poster_ref
 from divanarr.sources.http import make_client
 
@@ -17,6 +17,7 @@ logger = logging.getLogger("divanarr.sources.tracearr")
 
 USERS_PAGE_SIZE = 100
 WATCHED_PAGE_SIZE = 500
+HISTORY_PAGE_SIZE = 100
 LOW_REMAINING = 5
 MAX_RETRIES = 3
 DEFAULT_BACKOFF_SECONDS = 10
@@ -191,6 +192,50 @@ class TracearrSource:
             rating=None,
             poster=tracearr_poster_ref(row.get("poster_url")),
             show_title=row.get("show_title") if is_episode else None,
+        )
+
+    async def plays(
+        self, since: datetime | None, show_ids: Mapping[str, ExternalIds]
+    ) -> list[Play]:
+        out: list[Play] = []
+        for media_type in ("movie", "episode"):
+            params = {
+                "watched": "true",
+                "media_type": media_type,
+                "pageSize": str(HISTORY_PAGE_SIZE),
+            }
+            if since is not None:
+                params["since"] = since.astimezone(UTC).isoformat()
+            for row in await self._paged("/history", params):
+                out.append(self._play(row, media_type, show_ids))
+        return out
+
+    @staticmethod
+    def _play(
+        row: Mapping[str, Any], media_type: str, show_ids: Mapping[str, ExternalIds]
+    ) -> Play:
+        is_episode = media_type == "episode"
+        show_media_id = row.get("show_media_id")
+        show_media_id = str(show_media_id) if show_media_id else None
+        if is_episode:
+            ids = show_ids.get(show_media_id, ExternalIds()) if show_media_id else ExternalIds()
+        else:
+            ids = _ids(row.get("imdb_id"), row.get("tmdb_id"), row.get("tvdb_id"))
+        stopped = row.get("stopped_at")
+        return Play(
+            play_id=str(row["id"]),
+            tracearr_user_id=str(row["user"]["id"]),
+            kind="episode" if is_episode else "movie",
+            title=row.get("media_title") or "",
+            show_title=row.get("show_title") if is_episode else None,
+            year=row.get("year"),
+            ids=ids,
+            show_media_id=show_media_id if is_episode else None,
+            season=row.get("season_number") if is_episode else None,
+            episode=row.get("episode_number") if is_episode else None,
+            started_at=datetime.fromisoformat(row["started_at"]),
+            stopped_at=datetime.fromisoformat(stopped) if stopped else None,
+            watched=bool(row.get("watched")),
         )
 
     async def seasons(self) -> list[SeasonInfo]:

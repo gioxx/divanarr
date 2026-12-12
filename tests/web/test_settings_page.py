@@ -435,6 +435,16 @@ def test_tracearr_seasons_run_uses_season_label(seeded: TestClient) -> None:
     assert "7 stagioni" in seeded.get("/settings").text
 
 
+def test_tracearr_plays_run_does_not_break_settings(seeded: TestClient) -> None:
+    repo = seeded.app.state.repo
+    repo.record_run("tracearr-plays", NOW, NOW, True, None, 3)
+    repo.record_run("tracearr-plays", NOW, NOW, False, "history boom", 0)
+    response = seeded.get("/settings")
+    assert response.status_code == 200
+    assert "tracearr-plays" in response.text
+    assert "history boom" in response.text
+
+
 def test_move_select_has_disabled_placeholder(seeded: TestClient) -> None:
     body = seeded.get("/settings").text
     assert '<option value="" disabled selected>Move to…</option>' in body
