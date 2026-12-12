@@ -11,6 +11,7 @@ store transaction writes it all: a failure leaves the database untouched.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -53,6 +54,10 @@ EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 NO_BASELINE = datetime.min.replace(tzinfo=UTC)
 
 
+# An i18n key under trakt.import.warning, with its format params.
+Warning = tuple[str, dict[str, Any]]
+
+
 class TraktImportError(ValueError):
     """A backup that cannot be imported; the message is an i18n key, never a secret."""
 
@@ -64,7 +69,7 @@ class ImportSummary:
     rules_unmapped: list[str]
     source_people: list[str]  # selected names; empty means every household person
     seeded: dict[str, int]
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[Warning] = field(default_factory=list)
 
 
 @dataclass
@@ -80,7 +85,7 @@ class _OldBackup:
     accounts: list[_OldAccount]
     rules: list[tuple[str, str, bool]]  # (username, item key, send)
     selected_users: list[str] | None  # None: every Jellyfin user was selected
-    warnings: list[str]
+    warnings: list[Warning]
 
 
 def _read_member(archive: zipfile.ZipFile, name: str) -> bytes | None:
@@ -184,7 +189,7 @@ def _parse(zip_bytes: bytes) -> _OldBackup:
     if not isinstance(json_last, dict):
         raise TraktImportError("trakt.import.error.json")
 
-    warnings: list[str] = []
+    warnings: list[Warning] = []
     accounts: dict[str, _OldAccount] = {}
     for entry in data.get("accounts") or []:
         if not isinstance(entry, dict):
@@ -193,7 +198,7 @@ def _parse(zip_bytes: bytes) -> _OldBackup:
         access = str(entry.get("access_token") or "").strip()
         refresh = str(entry.get("refresh_token") or "").strip()
         if not username or not access:
-            warnings.append("A Trakt account without a username or token was skipped.")
+            warnings.append(("trakt.import.warning.skipped_account", {}))
             continue
         # The old app reads the sync point from its database once it has a row.
         if username in settings:
@@ -223,8 +228,7 @@ def _parse(zip_bytes: bytes) -> _OldBackup:
         else:
             ignored.add(username)
     warnings.extend(
-        f"Rules of {name}, which is not an account in the backup, were ignored."
-        for name in sorted(ignored)
+        ("trakt.import.warning.ignored_rules", {"name": name}) for name in sorted(ignored)
     )
     return _OldBackup(list(accounts.values()), rules, selected, warnings)
 
@@ -240,12 +244,12 @@ def _provider_tokens(key: str) -> frozenset[str]:
 
 
 async def _lookup(
-    keys: list[str], jellyfin: JellyfinSource | None, warnings: list[str]
+    keys: list[str], jellyfin: JellyfinSource | None, warnings: list[Warning]
 ) -> dict[str, tuple[MediaKind | Literal["series"], ExternalIds, str]]:
     if not keys:
         return {}
     if jellyfin is None:
-        warnings.append("Jellyfin is not configured: rules keyed by a Jellyfin item were skipped.")
+        warnings.append(("trakt.import.warning.no_jellyfin", {}))
         return {}
     try:
         found = await jellyfin.items_by_id(keys)
@@ -339,93 +343,101 @@ async def import_old_backup(
         else:
             mapped.append((username, rule[0], rule[1], send))
 
-    # No awaits from here on: the whole import is one transaction.
+    # One transaction, run in a worker thread: planning every title is CPU-bound.
+    # The thread holds the repo lock throughout, so nothing interleaves.
     seeded: dict[str, int] = {}
-    with repo.transaction():
-        existing = {a.username: a for a in store.list_accounts()}
-        account_ids: dict[str, int] = {}
-        for acc in old.accounts:
-            before = existing.get(acc.username)
-            account_id = store.add_account(acc.username, acc.tokens, acc.last_synced or now)
-            store.set_enabled(account_id, acc.enabled)
-            if before is None or before.backlog_state == "none":
-                store.set_backlog_state(account_id, "pending")  # a finished backlog stays so
-            if (
-                before is not None
-                and acc.last_synced is not None
-                and acc.last_synced < before.baseline_at
-                and not store.last_runs(account_id, 1)
-            ):
-                store.set_baseline(account_id, acc.last_synced)
-            account_ids[acc.username] = account_id
-        for username, kind, tokens, send in mapped:
-            store.set_rule(account_ids[username], kind, tokens, send)
 
-        selected_people: list[str] = []
-        if old.selected_users is None:
-            store.set_source_people([])
-        else:
-            wanted = {JELLYFIN_PREFIX + uid for uid in old.selected_users}
-            chosen = [p for p in people.list() if any(a.id in wanted for a in p.accounts)]
-            if not chosen and wanted:
-                warnings.append(
-                    "None of the selected Jellyfin users is known yet: "
-                    "every household person is a source."
+    def apply() -> list[str]:
+        with repo.transaction():
+            existing = {a.username: a for a in store.list_accounts()}
+            account_ids: dict[str, int] = {}
+            for acc in old.accounts:
+                before = existing.get(acc.username)
+                # An account already here keeps its enabled flag, and its tokens when
+                # they outlive the backup's (they were refreshed since).
+                tokens = acc.tokens
+                if before is not None and before.tokens.expires_at > acc.tokens.expires_at:
+                    tokens = before.tokens
+                account_id = store.add_account(acc.username, tokens, acc.last_synced or now)
+                if before is None:
+                    store.set_enabled(account_id, acc.enabled)
+                if before is None or before.backlog_state == "none":
+                    store.set_backlog_state(account_id, "pending")  # a finished backlog stays so
+                if (
+                    before is not None
+                    and acc.last_synced is not None
+                    and acc.last_synced < before.baseline_at
+                    and not store.last_runs(account_id, 1)
+                ):
+                    store.set_baseline(account_id, acc.last_synced)
+                account_ids[acc.username] = account_id
+            for username, kind, rule_tokens, send in mapped:
+                store.set_rule(account_ids[username], kind, rule_tokens, send)
+
+            selected_people: list[str] = []
+            if old.selected_users is None:
+                store.set_source_people([])
+            else:
+                wanted = {JELLYFIN_PREFIX + uid for uid in old.selected_users}
+                chosen = [p for p in people.list() if any(a.id in wanted for a in p.accounts)]
+                if not chosen and wanted:
+                    warnings.append(("trakt.import.warning.no_selected_user", {}))
+                store.set_source_people([p.id for p in chosen])
+                selected_people = [p.name for p in chosen]
+
+            facts, plays, account_sources = source_data(repo, store, people)
+            dates = _jellyfin_dates(facts, account_sources)
+            has_jellyfin = any(account_sources.get(f.account_id) == JELLYFIN for f in facts)
+            for acc in old.accounts:
+                account_id = account_ids[acc.username]
+                seeded[acc.username] = 0
+                last_synced = acc.last_synced
+                if last_synced is None:
+                    continue
+                if not has_jellyfin:
+                    warnings.append(
+                        ("trakt.import.warning.no_jellyfin_history", {"username": acc.username})
+                    )
+                account = store.get_account(account_id)
+                if account is None:
+                    raise RuntimeError("an imported Trakt account disappeared")
+                # Baseline ignored: everything the planner would ever send counts.
+                unbounded = replace(account, baseline_at=NO_BASELINE)
+                rules = store.rules(account_id)
+                sent = store.sent_for(account_id)
+
+                def plan(mode: Literal["auto", "backlog"]) -> list[Candidate]:
+                    return plan_account(
+                        unbounded,
+                        facts,
+                        plays,
+                        account_sources,
+                        rules,
+                        sent,
+                        timedelta(0),  # only first sends and held rows are used here
+                        now,
+                        mode,
+                    ).send
+
+                def old_date(c: Candidate) -> datetime | None:
+                    return _old_app_date(c.kind, c.tokens, c.season, c.episode, dates, last_synced)
+
+                rows: list[SentEntry] = []
+                for cand in plan("auto"):
+                    when = old_date(cand) if cand.ledger_id is None else None
+                    if when is not None:
+                        rows.append(replace(ledger_entry(cand, ORIGIN, now), watched_at=when))
+                # Titles held when the account was connected here before the import.
+                held = sorted(
+                    {c.ledger_id for c in plan("backlog") if c.ledger_id is not None and old_date(c)}
                 )
-            store.set_source_people([p.id for p in chosen])
-            selected_people = [p.name for p in chosen]
+                store.record_sent(account_id, rows)
+                for sent_id in held:
+                    store.relabel_origin(sent_id, ORIGIN)
+                seeded[acc.username] = len(rows) + len(held)
+        return selected_people
 
-        facts, plays, account_sources = source_data(repo, store, people)
-        dates = _jellyfin_dates(facts, account_sources)
-        has_jellyfin = any(account_sources.get(f.account_id) == JELLYFIN for f in facts)
-        for acc in old.accounts:
-            account_id = account_ids[acc.username]
-            seeded[acc.username] = 0
-            last_synced = acc.last_synced
-            if last_synced is None:
-                continue
-            if not has_jellyfin:
-                warnings.append(
-                    f"{acc.username}: the source people have no Jellyfin history, "
-                    "so nothing was marked as already sent."
-                )
-            account = store.get_account(account_id)
-            if account is None:
-                raise RuntimeError("an imported Trakt account disappeared")
-            # Baseline ignored: everything the planner would ever send counts.
-            unbounded = replace(account, baseline_at=NO_BASELINE)
-            rules = store.rules(account_id)
-            sent = store.sent_for(account_id)
-
-            def plan(mode: Literal["auto", "backlog"]) -> list[Candidate]:
-                return plan_account(
-                    unbounded,
-                    facts,
-                    plays,
-                    account_sources,
-                    rules,
-                    sent,
-                    timedelta(0),  # only first sends and held rows are used here
-                    now,
-                    mode,
-                ).send
-
-            def old_date(c: Candidate) -> datetime | None:
-                return _old_app_date(c.kind, c.tokens, c.season, c.episode, dates, last_synced)
-
-            rows: list[SentEntry] = []
-            for cand in plan("auto"):
-                when = old_date(cand) if cand.ledger_id is None else None
-                if when is not None:
-                    rows.append(replace(ledger_entry(cand, ORIGIN, now), watched_at=when))
-            # Titles held when the account was connected here before the import.
-            held = sorted(
-                {c.ledger_id for c in plan("backlog") if c.ledger_id is not None and old_date(c)}
-            )
-            store.record_sent(account_id, rows)
-            for sent_id in held:
-                store.relabel_origin(sent_id, ORIGIN)
-            seeded[acc.username] = len(rows) + len(held)
+    selected_people = await asyncio.to_thread(apply)
 
     logger.info(
         "Imported %d Trakt accounts, %d rules (%d unmapped)",

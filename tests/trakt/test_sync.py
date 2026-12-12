@@ -683,10 +683,51 @@ def test_restore_rebinds_trakt_services(tsettings):
 
         results = client.portal.call(state.trakt_syncer.run)
 
-        assert results[acc] == AccountResult(True, 1, 0, [], None)
-        assert [m["ids"]["tmdb"] for m in body(route.calls.last)["movies"]] == [1]
+        # The restore reset the baseline: the restored title is held, not sent.
+        assert results[acc] == AccountResult(True, 0, 0, [("Movie 1", "before_baseline")], None)
+        assert route.call_count == 0
         assert state.trakt_store._repo is state.repo
-        assert len(ledger_rows(state.repo, acc)) == 1
+        assert [r["origin"] for r in ledger_rows(state.repo, acc)] == ["baseline"]
+
+
+def test_restore_resets_trakt_accounts_so_nothing_is_resent(tsettings):
+    from fastapi.testclient import TestClient
+
+    from divanarr.web.app import create_app
+
+    app = create_app(tsettings, sources=[], start_background=False)
+    with TestClient(app) as client, respx.mock(assert_all_called=False) as router:
+        router.route(host="testserver").pass_through()
+        route = router.post(HISTORY).mock(side_effect=ok_response)
+        state = app.state
+        seed_accounts(state.repo)
+        acc = state.trakt_store.add_account(
+            "ta", Tokens("access-a", "refresh-a", datetime.now(UTC) + timedelta(days=30)),
+            datetime(2020, 1, 1, tzinfo=UTC),
+        )
+        state.trakt_store.set_backlog_state(acc, "done")
+        backup = client.get("/settings/backup").content  # its ledger has no title A
+
+        watched_a = datetime.now(UTC) - timedelta(hours=2)
+        state.repo.replace_facts("jellyfin:alice", [movie("jellyfin:alice", 1, watched_at=watched_a)])
+        client.portal.call(state.trakt_syncer.run)
+        assert route.call_count == 1  # A is on Trakt now
+
+        response = client.post(
+            "/settings/restore", files={"file": ("backup.zip", backup, "application/zip")},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        account = state.trakt_store.get_account(acc)
+        assert account.backlog_state == "pending"
+        assert account.baseline_at > watched_a
+
+        # The next refresh brings A back; the sync must not POST it again.
+        state.repo.replace_facts("jellyfin:alice", [movie("jellyfin:alice", 1, watched_at=watched_a)])
+        results = client.portal.call(state.trakt_syncer.run)
+
+    assert route.call_count == 1
+    assert results[acc].ok is True and results[acc].sent_movies == 0
 
 
 async def test_refresh_sync_tasks_coalesce(tsettings):
@@ -717,3 +758,35 @@ async def test_refresh_sync_tasks_coalesce(tsettings):
         await asyncio.gather(*list(app.state.tasks))
         assert gate.calls == 2  # the first run plus one coalesced rerun
         assert app.state.tasks == set()
+
+
+async def test_planning_runs_off_the_event_loop(repo, store, syncer, monkeypatch):
+    import threading
+
+    from divanarr.trakt import sync
+
+    threads: list[str] = []
+    original_plan, original_source = sync.plan_account, sync.source_data
+
+    def plan_spy(*args, **kwargs):
+        threads.append(threading.current_thread().name)
+        return original_plan(*args, **kwargs)
+
+    def source_spy(*args, **kwargs):
+        threads.append(threading.current_thread().name)
+        return original_source(*args, **kwargs)
+
+    monkeypatch.setattr(sync, "plan_account", plan_spy)
+    monkeypatch.setattr(sync, "source_data", source_spy)
+    seed_accounts(repo)
+    repo.replace_facts("jellyfin:alice", [movie("jellyfin:alice", 1), movie("jellyfin:alice", 9, watched_at=OLD)])
+    acc = store.add_account("ta", tokens("a"), BASELINE)
+    with respx.mock() as router:
+        router.post(HISTORY).mock(side_effect=ok_response)
+        await syncer.run()
+        router.get(f"{API}/sync/watched/movies").mock(return_value=httpx.Response(200, json=[]))
+        router.get(f"{API}/sync/watched/shows").mock(return_value=httpx.Response(200, json=[]))
+        await syncer.preview_backlog(acc)
+
+    assert len(threads) == 4  # source data and a plan, for the run and for the preview
+    assert threading.main_thread().name not in threads

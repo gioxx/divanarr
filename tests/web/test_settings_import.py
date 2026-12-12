@@ -100,6 +100,18 @@ def test_import_card_renders_summary(ready: TestClient, tmp_path: Path) -> None:
     assert "preview" in html.lower()
 
 
+def test_import_warnings_are_translated(ready: TestClient, tmp_path: Path) -> None:
+    ready.app.state.sources.clear()  # no Jellyfin: the Jellyfin-keyed rules are skipped
+    payload = _zip(tmp_path)
+    ready.cookies.set("lang", "it")
+    html = _post(ready, payload).text
+    assert "Jellyfin non è configurato" in html
+    assert "trakt.import.warning" not in html
+    ready.cookies.set("lang", "en")
+    html = _post(ready, payload).text
+    assert "Jellyfin is not configured" in html
+
+
 def test_import_runs_under_both_locks(ready: TestClient, tmp_path: Path, monkeypatch) -> None:
     from divanarr.web import routes_settings
 

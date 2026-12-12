@@ -97,13 +97,13 @@ How it works:
 
 ### Import from trakt-multi-scrobbler
 
-Settings has an "Import from trakt-multi-scrobbler" card. Upload the backup ZIP of the old app: it brings over the accounts with their tokens, the per-title rules, the selected Jellyfin users (as source people) and the point each account had synced to. What the old app already sent is recorded without sending it again. Run a refresh first, so there is history to match against. Each imported account then waits for a backlog preview.
+Settings has an "Import from trakt-multi-scrobbler" card. Stop trakt-multi-scrobbler before importing, so the two apps never send to Trakt at the same time. Then upload the backup ZIP of the old app: it brings over the accounts with their tokens, the per-title rules, the selected Jellyfin users (as source people) and the point each account had synced to. What the old app already sent is recorded without sending it again. Run a refresh first, so there is history to match against. Each imported account then waits for a backlog preview.
 
 Use the **same** Trakt client id and secret as the old app: the imported tokens were issued to that app and stay valid only with its credentials.
 
 ## Backup and restore
 
-Settings → Maintenance downloads a backup of the database and restores one. A restore upload goes through everything in front of the app: behind Cloudflare it is limited by Cloudflare's request body limit (about 100 MB on the Free and Pro plans). Restore larger backups from your LAN, connecting to the container directly.
+Settings → Maintenance downloads a backup of the database and restores one. The backup contains the Trakt access tokens: keep it like a password. After a restore, Trakt accounts may need reconnecting (the restored tokens may have been refreshed since), and every account starts again from the moment of the restore: history since the backup goes through the backlog preview, which skips what Trakt already has, instead of being sent automatically. A restore upload goes through everything in front of the app: behind Cloudflare it is limited by Cloudflare's request body limit (about 100 MB on the Free and Pro plans). Restore larger backups from your LAN, connecting to the container directly.
 
 ## Security
 

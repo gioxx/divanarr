@@ -457,6 +457,13 @@ def _trakt_paused(state) -> contextlib.AbstractAsyncContextManager[None]:
     return syncer.paused() if syncer is not None else contextlib.nullcontext()
 
 
+def _reset_trakt_accounts(state) -> None:
+    """After a restore, no Trakt account may resend what the restored ledger lacks."""
+    store = getattr(state, "trakt_store", None)
+    if store is not None:
+        store.reset_all_accounts(datetime.now(UTC))
+
+
 def _length_refused(request: Request) -> Response | None:
     """The Content-Length rules every upload shares: required, and within the cap."""
     length = request.headers.get("content-length", "")
@@ -530,6 +537,7 @@ async def restore(request: Request) -> Response:
             # Retry-After cap (120 s) on a 429 before its single retry.
             async with state.refresher.paused(), _trakt_paused(state):
                 _swap_database(request.app, data_dir / DB_NAME, staged)
+                _reset_trakt_accounts(state)
         except RestoreError as exc:
             if exc.key == "settings.error.swap_failed":
                 # The database connection is unusable, so no template can be rendered.

@@ -131,6 +131,19 @@ class TraktStore:
                 (_utc_iso(baseline_at), account_id),
             )
 
+    def reset_all_accounts(self, baseline_at: datetime) -> None:
+        """After a restore: every account starts again from `baseline_at`.
+
+        The restored ledger may lack titles sent after the backup was taken. A new
+        baseline holds them instead of sending them again, and a pending backlog
+        lets the preview, which checks what Trakt already has, offer the rest.
+        """
+        with self._repo.transaction():
+            self._conn.execute(
+                "UPDATE trakt_accounts SET baseline_at = ?, backlog_state = 'pending'",
+                (_utc_iso(baseline_at),),
+            )
+
     def delete_account(self, account_id: int) -> None:
         with self._repo.transaction():
             self._conn.execute("DELETE FROM trakt_runs WHERE account_id = ?", (account_id,))

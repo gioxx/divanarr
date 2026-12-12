@@ -129,7 +129,7 @@
         {%- if imported.warnings %}
         <p class="mt-3 text-sm font-semibold">{{ t('settings.import.warnings') }}</p>
         <ul class="mt-1 list-disc space-y-1 pl-5 text-sm text-muted">
-          {%- for warning in imported.warnings %}<li class="break-words">{{ warning }}</li>{% endfor %}
+          {%- for key, params in imported.warnings %}<li class="break-words">{{ t(key, **params) }}</li>{% endfor %}
         </ul>
         {%- endif %}
         <p class="mt-3 text-sm text-muted">{{ t('settings.import.pending') }}</p>

@@ -238,7 +238,7 @@ async def test_unmapped_rules_are_reported_not_fatal(tmp_path, repo, store, peop
 
     assert summary.rules_mapped == 1
     assert summary.rules_unmapped == sorted([MISSING_ID, "tmdb:not-a-number", "weird-key"])
-    assert any("trakt-ghost" in w for w in summary.warnings)
+    assert ("trakt.import.warning.ignored_rules", {"name": "trakt-ghost"}) in summary.warnings
     assert by_name(store).keys() == {"trakt-alice", "trakt-bob"}
 
 
@@ -248,7 +248,7 @@ async def test_jellyfin_keys_unmapped_without_jellyfin(tmp_path, repo, store, pe
 
     assert summary.rules_mapped == 1
     assert summary.rules_unmapped == [SERIES_ID]
-    assert any("Jellyfin" in w for w in summary.warnings)
+    assert ("trakt.import.warning.no_jellyfin", {}) in summary.warnings
 
 
 @pytest.mark.parametrize(
@@ -503,8 +503,9 @@ async def test_warns_when_sources_have_no_jellyfin_facts(tmp_path, repo, store, 
 
     summary = await run(old_zip(tmp_path), store, repo, people)
 
-    assert any("trakt-alice" in w and "Jellyfin" in w for w in summary.warnings)
-    assert not any("trakt-bob" in w for w in summary.warnings)  # no sync point
+    assert summary.warnings == [
+        ("trakt.import.warning.no_jellyfin_history", {"username": "trakt-alice"})
+    ]  # not trakt-bob: no sync point
 
 
 @pytest.mark.parametrize("error", [KeyError("Id"), ValueError("bad json")])
@@ -531,3 +532,48 @@ async def test_reimport_keeps_finished_backlog_state(tmp_path, repo, store, peop
     accounts = by_name(store)
     assert accounts["trakt-alice"].backlog_state == "done"
     assert accounts["trakt-bob"].backlog_state == "pending"
+
+
+async def test_reimport_keeps_enabled_flag_and_newer_tokens(tmp_path, repo, store, people):
+    later = EXPIRES + timedelta(days=60)
+    alice = store.add_account("trakt-alice", Tokens("fresh-a", "fresh-r", later), NOW)
+    store.set_enabled(alice, False)  # the backup has alice enabled
+    bob = store.add_account("trakt-bob", Tokens("stale-a", "stale-r", EXPIRES - timedelta(days=5)), NOW)
+    store.set_enabled(bob, True)  # the backup has bob disabled
+
+    await run(old_zip(tmp_path), store, repo, people)
+
+    accounts = by_name(store)
+    assert accounts["trakt-alice"].enabled is False
+    assert accounts["trakt-bob"].enabled is True
+    # Alice's own tokens expire later than the backup's: kept.
+    assert (accounts["trakt-alice"].tokens.access_token, accounts["trakt-alice"].tokens.expires_at) == (
+        "fresh-a", later)
+    # Bob's expire earlier: the backup's replace them.
+    assert (accounts["trakt-bob"].tokens.access_token, accounts["trakt-bob"].tokens.expires_at) == (
+        "access-bob", EXPIRES)
+
+
+async def test_planning_runs_off_the_event_loop(tmp_path, repo, store, people, monkeypatch):
+    import threading
+
+    from divanarr.trakt import importer, sync
+
+    threads: set[str] = set()
+    original_plan, original_source = importer.plan_account, sync.source_data
+
+    def plan_spy(*args, **kwargs):
+        threads.add(threading.current_thread().name)
+        return original_plan(*args, **kwargs)
+
+    def source_spy(*args, **kwargs):
+        threads.add(threading.current_thread().name)
+        return original_source(*args, **kwargs)
+
+    monkeypatch.setattr(importer, "plan_account", plan_spy)
+    monkeypatch.setattr(importer, "source_data", source_spy)
+    repo.replace_facts("jellyfin:u-alice", [movie("jellyfin:u-alice", 101, BEFORE)])
+    summary = await run(old_zip(tmp_path), store, repo, people)
+
+    assert summary.seeded["trakt-alice"] == 1
+    assert threads and threading.main_thread().name not in threads

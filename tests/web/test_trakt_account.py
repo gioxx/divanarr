@@ -338,3 +338,32 @@ def test_backlog_dismiss_with_a_changed_preview_says_so_in_its_own_words(
     assert resp.status_code == 200
     assert "The preview changed. Prepare it again." in resp.text
     assert "before sending" not in resp.text
+
+
+def test_backlog_page_reply_is_built_off_the_event_loop(
+    tclient: TestClient, router: respx.MockRouter, monkeypatch
+) -> None:
+    import threading
+
+    from divanarr.web import routes_trakt
+
+    threads: list[str] = []
+    original = routes_trakt._titles
+
+    def spy(request):
+        threads.append(threading.current_thread().name)
+        return original(request)
+
+    monkeypatch.setattr(routes_trakt, "_titles", spy)
+    _seed(tclient)
+    acc = _pending(tclient)
+    router.get(f"{API}/sync/watched/movies").mock(return_value=httpx.Response(500))
+    loop_thread: list[str] = []
+
+    async def probe() -> None:
+        loop_thread.append(threading.current_thread().name)
+
+    tclient.portal.call(probe)
+    resp = tclient.post(f"/trakt/{acc}/backlog/preview")  # no htmx: the whole page
+    assert resp.status_code == 200
+    assert threads and loop_thread[0] not in threads
