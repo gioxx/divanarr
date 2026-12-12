@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Form, Request, Response
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from starlette.datastructures import UploadFile
 
 from divanarr import db as db_module
@@ -283,36 +283,57 @@ def _assign_state(app, opened) -> None:
     state.refresher.rebind(repo, people)
 
 
+def _make_prev(db_path: Path, prev: Path) -> None:
+    """Keep a complete copy of the live file as `prev`: hard link, else atomic copy."""
+    prev.unlink(missing_ok=True)
+    try:
+        os.link(db_path, prev)
+        return
+    except OSError:
+        pass
+    tmp = prev.with_name(prev.name + ".copying")
+    try:
+        shutil.copy2(db_path, tmp)
+        _fsync_path(tmp)
+        os.replace(tmp, prev)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _swap_database(app, db_path: Path, staged: Path) -> None:
     """Replace the live database file and reconnect, rolling back on failure.
 
     The refresher lock must be held. The old file is kept as `.prev` until the new
-    one is open, migrated and has produced a catalog.
+    one is open, migrated and has produced a catalog. `.prev` is only removed once it
+    is no longer the sole copy of the original data.
     """
     prev = db_path.with_name(db_path.name + ".prev")
     app.state.conn.close()
+    replaced = False
     try:
         _remove_sidecars(db_path)
-        prev.unlink(missing_ok=True)
-        try:
-            os.link(db_path, prev)
-        except OSError:
-            shutil.copy2(db_path, prev)
+        _make_prev(db_path, prev)
         _fsync_path(staged)
         os.replace(staged, db_path)
+        replaced = True
         _fsync_path(db_path.parent)
         opened = _open_state(db_path)
     except Exception as exc:
         logger.exception("restore failed, rolling back")
         try:
-            if prev.exists():
+            if replaced:
                 os.replace(prev, db_path)
+            else:
+                prev.unlink(missing_ok=True)  # live file untouched; prev is only a copy
             _remove_sidecars(db_path)
             _assign_state(app, _open_state(db_path))
         except Exception:
-            logger.exception("rollback after failed restore also failed (original: %r)", exc)
-        finally:
-            prev.unlink(missing_ok=True)
+            logger.critical(
+                "rollback after failed restore failed (original error: %r); "
+                "previous data may be in %s", exc, prev, exc_info=True,
+            )
+            raise RestoreError("settings.error.swap_failed") from exc
         raise RestoreError("settings.error.swap") from exc
     _assign_state(app, opened)
     prev.unlink(missing_ok=True)
@@ -323,7 +344,7 @@ async def restore(request: Request) -> Response:
     state = request.app.state
     data_dir: Path = state.settings.data_dir
     length = request.headers.get("content-length", "")
-    if not length.isdigit():
+    if not (length.isascii() and length.isdigit()):
         return Response("Content-Length required", status_code=411)
     if int(length) > MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD:
         return _bad_request(request, "settings.error.too_large")
@@ -343,6 +364,9 @@ async def restore(request: Request) -> Response:
             async with state.refresher.paused():
                 _swap_database(request.app, data_dir / DB_NAME, staged)
         except RestoreError as exc:
+            if exc.key == "settings.error.swap_failed":
+                # The database connection is unusable, so no template can be rendered.
+                return PlainTextResponse(i18n.t(lang(request), exc.key), status_code=400)
             return _bad_request(request, exc.key)
         finally:
             upload.unlink(missing_ok=True)

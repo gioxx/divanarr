@@ -317,3 +317,86 @@ def test_validate_database_handles_special_characters_in_path(tmp_path: Path) ->
     folder.mkdir()
     (folder / "ok.db").write_bytes(_db_with(tmp_path, ""))
     routes_settings._validate_database(folder / "ok.db")
+
+
+def _fail_first_call(monkeypatch, name: str, times: int = 1):
+    from divanarr.web import routes_settings
+
+    real = getattr(routes_settings, name)
+    calls = {"n": 0}
+
+    def flaky(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] <= times:
+            raise RuntimeError(f"{name} exploded")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(routes_settings, name, flaky)
+
+
+def test_rollback_replace_failure_keeps_prev(seeded: TestClient, monkeypatch) -> None:
+    from divanarr.web import routes_settings
+
+    backup = _backup(seeded)
+    data_dir = seeded.app.state.settings.data_dir
+    real_replace = routes_settings.os.replace
+    calls = {"n": 0}
+
+    def replace(src, dst):
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            raise OSError("replace refused")
+        return real_replace(src, dst)
+
+    _fail_first_call(monkeypatch, "migrate")
+    monkeypatch.setattr(routes_settings.os, "replace", replace)
+    response = _restore(seeded, backup)
+    assert response.status_code == 400
+    assert "divanarr.db.prev" in response.text
+    assert (data_dir / "divanarr.db.prev").exists()
+    monkeypatch.undo()
+
+
+def test_rollback_reopen_failure_is_reported(seeded: TestClient, monkeypatch) -> None:
+    backup = _backup(seeded)
+    data_dir = seeded.app.state.settings.data_dir
+    _fail_first_call(monkeypatch, "migrate", times=2)
+    response = _restore(seeded, backup)
+    assert response.status_code == 400
+    assert "divanarr.db.prev" in response.text
+    live = sqlite3.connect(data_dir / "divanarr.db")
+    assert live.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 3
+    live.close()
+    monkeypatch.undo()
+
+
+def test_prev_copy_failure_aborts_before_replace(seeded: TestClient, monkeypatch) -> None:
+    from divanarr.web import routes_settings
+
+    backup = _backup(seeded)
+    data_dir = seeded.app.state.settings.data_dir
+
+    def refuse(*args, **kwargs):
+        raise OSError("no space")
+
+    monkeypatch.setattr(routes_settings.os, "link", refuse)
+    monkeypatch.setattr(routes_settings.shutil, "copy2", refuse)
+    ident = (data_dir / "divanarr.db").stat().st_ino
+    response = _restore(seeded, backup)
+    assert response.status_code == 400
+    assert "previous data was kept" in response.text
+    assert not list(data_dir.glob("divanarr.db.prev*"))
+    assert (data_dir / "divanarr.db").stat().st_ino == ident
+    assert "alice" in seeded.get("/settings").text
+    monkeypatch.undo()
+
+
+def test_failure_before_replace_never_touches_live_file(seeded: TestClient, monkeypatch) -> None:
+    backup = _backup(seeded)
+    data_dir = seeded.app.state.settings.data_dir
+    _fail_first_call(monkeypatch, "_fsync_path")
+    response = _restore(seeded, backup)
+    assert response.status_code == 400
+    assert not (data_dir / "divanarr.db.prev").exists()
+    assert "alice" in {p.name for p in seeded.app.state.people.list()}
+    monkeypatch.undo()

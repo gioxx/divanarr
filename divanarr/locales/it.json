@@ -121,5 +121,6 @@
   "settings.maint.restore_file": "File di backup (.zip)",
   "settings.maint.restore_button": "Ripristina il backup",
   "settings.maint.restore_confirm": "Sostituire tutti i dati attuali con questo backup?",
-  "settings.error.swap": "Il ripristino non è riuscito: i dati precedenti sono stati mantenuti."
+  "settings.error.swap": "Il ripristino non è riuscito: i dati precedenti sono stati mantenuti.",
+  "settings.error.swap_failed": "Il ripristino non è riuscito e l'app non ha potuto riaprire il database. I dati precedenti sono nella cartella dati (divanarr.db, oppure divanarr.db.prev se presente): riavvia l'app."
 }
