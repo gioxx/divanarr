@@ -120,5 +120,6 @@
   "settings.maint.restore_hint": "Replaces everything with the contents of a backup zip. Maximum 200 MB.",
   "settings.maint.restore_file": "Backup file (.zip)",
   "settings.maint.restore_button": "Restore backup",
-  "settings.maint.restore_confirm": "Replace all current data with this backup?"
+  "settings.maint.restore_confirm": "Replace all current data with this backup?",
+  "settings.error.swap": "The restore failed and the previous data was kept."
 }

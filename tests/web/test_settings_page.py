@@ -225,3 +225,95 @@ def test_restore_error_is_shown_on_page(seeded: TestClient) -> None:
     assert response.status_code == 400
     assert 'role="alert"' in response.text
     assert "Settings" in response.text
+
+
+def _post_restore_chunked(client: TestClient):
+    return client.post(
+        "/settings/restore",
+        content=iter([b"--x\r\n", b"--x--\r\n"]),
+        headers={"content-type": "multipart/form-data; boundary=x"},
+    )
+
+
+def test_restore_requires_content_length(seeded: TestClient) -> None:
+    assert _post_restore_chunked(seeded).status_code == 411
+    assert "alice" in {p.name for p in seeded.app.state.people.list()}
+
+
+def test_restore_rejects_oversized_content_length_before_reading(
+    seeded: TestClient, monkeypatch
+) -> None:
+    from starlette.requests import Request
+
+    from divanarr.web import routes_settings
+
+    async def _boom(self, *args, **kwargs):
+        raise AssertionError("body must not be parsed")
+
+    monkeypatch.setattr(routes_settings, "MAX_UPLOAD_BYTES", 1024)
+    monkeypatch.setattr(Request, "form", _boom)
+    response = _restore(seeded, b"0" * 300_000)
+    assert response.status_code == 400
+    assert "200 MB" in response.text
+    assert "alice" in {p.name for p in seeded.app.state.people.list()}
+
+
+def test_restore_failure_after_replace_rolls_back(seeded: TestClient, monkeypatch) -> None:
+    from divanarr.web import routes_settings
+
+    backup = _backup(seeded)
+    data_dir = seeded.app.state.settings.data_dir
+    real = routes_settings.migrate
+    calls = {"n": 0}
+
+    def flaky(conn):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("migrate exploded")
+        real(conn)
+
+    monkeypatch.setattr(routes_settings, "migrate", flaky)
+    response = _restore(seeded, backup)
+    assert response.status_code == 400
+    assert "previous data was kept" in response.text
+    page = seeded.get("/settings")
+    assert page.status_code == 200
+    assert "alice" in page.text and "bob" in page.text
+    assert "alice" in {p.name for p in seeded.app.state.people.list()}
+    assert not (data_dir / "divanarr.db.prev").exists()
+    assert not list(data_dir.glob("*.tmp"))
+
+
+def _db_with(tmp_path: Path, sql: str, migrate_first: bool = True) -> bytes:
+    from divanarr.db import connect, migrate
+
+    path = tmp_path / "crafted.db"
+    path.unlink(missing_ok=True)
+    conn = connect(path)
+    if migrate_first:
+        migrate(conn)
+    conn.executescript(sql)
+    conn.execute("PRAGMA journal_mode = DELETE")
+    conn.close()
+    return path.read_bytes()
+
+
+def test_restore_rejects_trigger_view_and_wrong_columns(seeded: TestClient, tmp_path: Path) -> None:
+    trigger = _db_with(
+        tmp_path,
+        "CREATE TRIGGER t AFTER INSERT ON kv BEGIN DELETE FROM people; END;",
+    )
+    view = _db_with(tmp_path, "CREATE VIEW v AS SELECT 1;")
+    extra_column = _db_with(tmp_path, "ALTER TABLE people ADD COLUMN extra TEXT;")
+    for payload in (trigger, view, extra_column):
+        assert _restore(seeded, _zip_with({"divanarr.db": payload})).status_code == 400
+    assert "alice" in {p.name for p in seeded.app.state.people.list()}
+
+
+def test_validate_database_handles_special_characters_in_path(tmp_path: Path) -> None:
+    from divanarr.web import routes_settings
+
+    folder = tmp_path / "data#dir?x"
+    folder.mkdir()
+    (folder / "ok.db").write_bytes(_db_with(tmp_path, ""))
+    routes_settings._validate_database(folder / "ok.db")

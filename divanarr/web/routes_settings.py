@@ -6,6 +6,7 @@ import asyncio
 import io
 import logging
 import os
+import shutil
 import sqlite3
 import tempfile
 import zipfile
@@ -13,10 +14,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Request, Response, UploadFile
+from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
+from starlette.datastructures import UploadFile
 
+from divanarr import db as db_module
 from divanarr import i18n
+from divanarr.catalog import build_catalog
 from divanarr.db import SCHEMA_VERSION, Repo, connect, migrate
 from divanarr.people import MAX_NAME_LENGTH, PeopleService
 from divanarr.web.deps import is_htmx, lang, rebuild_catalog, render, templates
@@ -27,6 +31,7 @@ router = APIRouter()
 DB_NAME = "divanarr.db"
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 CHUNK = 1024 * 1024
+MULTIPART_OVERHEAD = 64 * 1024
 RUN_ORDER = ("jellyfin", "plex", "tracearr", "tracearr-seasons")
 REQUIRED_TABLES = frozenset(
     {"accounts", "people", "person_accounts", "kv", "watch_facts", "seasons", "refresh_runs"}
@@ -185,20 +190,46 @@ def _extract_database(upload: Path, target: Path) -> None:
         raise RestoreError("settings.error.zip") from None
 
 
+def _reference_columns() -> dict[str, set[str]]:
+    """Column names per required table in a freshly migrated database."""
+    ref = sqlite3.connect(":memory:")
+    try:
+        db_module.migrate(ref)
+        return {
+            table: {r[1] for r in ref.execute(f"PRAGMA table_info({table})")}
+            for table in REQUIRED_TABLES
+        }
+    finally:
+        ref.close()
+
+
 def _validate_database(path: Path) -> None:
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+        conn = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)
     except sqlite3.Error:
         raise RestoreError("settings.error.sqlite") from None
+    conn.row_factory = sqlite3.Row
     try:
+        conn.execute("PRAGMA trusted_schema = OFF")
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if not 1 <= version <= SCHEMA_VERSION:
+            raise RestoreError("settings.error.version")
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger', 'view')").fetchone():
             raise RestoreError("settings.error.version")
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not REQUIRED_TABLES <= tables:
             raise RestoreError("settings.error.version")
+        for table, columns in _reference_columns().items():
+            found = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if found != columns:
+                raise RestoreError("settings.error.version")
         if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise RestoreError("settings.error.sqlite")
+        try:
+            repo = Repo(conn)
+            build_catalog(repo, PeopleService(repo))
+        except Exception:
+            raise RestoreError("settings.error.sqlite") from None
     except sqlite3.Error:
         raise RestoreError("settings.error.sqlite") from None
     finally:
@@ -220,45 +251,102 @@ async def _receive(file: UploadFile, target: Path) -> None:
             out.write(chunk)
 
 
-def _swap_database(app, db_path: Path, new_db: Path) -> None:
-    """Replace the live database file and reconnect. The refresher lock must be held."""
-    state = app.state
-    state.conn.close()
+def _fsync_path(path: Path, flags: int = os.O_RDONLY) -> None:
+    fd = os.open(path, flags)
     try:
-        os.replace(new_db, db_path)
-        for suffix in ("-wal", "-shm"):
-            Path(f"{db_path}{suffix}").unlink(missing_ok=True)
+        os.fsync(fd)
     finally:
-        conn = connect(db_path)
+        os.close(fd)
+
+
+def _remove_sidecars(db_path: Path) -> None:
+    for suffix in ("-wal", "-shm"):
+        Path(f"{db_path}{suffix}").unlink(missing_ok=True)
+
+
+def _open_state(db_path: Path):
+    conn = connect(db_path)
+    try:
         migrate(conn)
         repo = Repo(conn)
         people = PeopleService(repo)
-        state.conn, state.repo, state.people = conn, repo, people
-        state.refresher.rebind(repo, people)
-        rebuild_catalog(app)
+        return conn, repo, people, build_catalog(repo, people)
+    except Exception:
+        conn.close()
+        raise
+
+
+def _assign_state(app, opened) -> None:
+    conn, repo, people, catalog = opened
+    state = app.state
+    state.conn, state.repo, state.people, state.catalog = conn, repo, people, catalog
+    state.refresher.rebind(repo, people)
+
+
+def _swap_database(app, db_path: Path, staged: Path) -> None:
+    """Replace the live database file and reconnect, rolling back on failure.
+
+    The refresher lock must be held. The old file is kept as `.prev` until the new
+    one is open, migrated and has produced a catalog.
+    """
+    prev = db_path.with_name(db_path.name + ".prev")
+    app.state.conn.close()
+    try:
+        _remove_sidecars(db_path)
+        prev.unlink(missing_ok=True)
+        try:
+            os.link(db_path, prev)
+        except OSError:
+            shutil.copy2(db_path, prev)
+        _fsync_path(staged)
+        os.replace(staged, db_path)
+        _fsync_path(db_path.parent)
+        opened = _open_state(db_path)
+    except Exception as exc:
+        logger.exception("restore failed, rolling back")
+        try:
+            if prev.exists():
+                os.replace(prev, db_path)
+            _remove_sidecars(db_path)
+            _assign_state(app, _open_state(db_path))
+        except Exception:
+            logger.exception("rollback after failed restore also failed (original: %r)", exc)
+        finally:
+            prev.unlink(missing_ok=True)
+        raise RestoreError("settings.error.swap") from exc
+    _assign_state(app, opened)
+    prev.unlink(missing_ok=True)
 
 
 @router.post("/settings/restore", response_model=None)
-async def restore(request: Request, file: Annotated[UploadFile, File()]) -> Response:
+async def restore(request: Request) -> Response:
     state = request.app.state
     data_dir: Path = state.settings.data_dir
     length = request.headers.get("content-length", "")
-    if length.isdigit() and int(length) > MAX_UPLOAD_BYTES + CHUNK:
+    if not length.isdigit():
+        return Response("Content-Length required", status_code=411)
+    if int(length) > MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD:
         return _bad_request(request, "settings.error.too_large")
-    fd, upload_name = tempfile.mkstemp(prefix=".restore-upload-", suffix=".tmp", dir=data_dir)
-    os.close(fd)
-    fd, db_name = tempfile.mkstemp(prefix=".restore-db-", suffix=".tmp", dir=data_dir)
-    os.close(fd)
-    upload, staged = Path(upload_name), Path(db_name)
+    form = await request.form()
     try:
-        await _receive(file, upload)
-        await asyncio.to_thread(_prepare_restore, upload, staged)
-        async with state.refresher.paused():
-            _swap_database(request.app, data_dir / DB_NAME, staged)
-    except RestoreError as exc:
-        return _bad_request(request, exc.key)
+        file = form.get("file")
+        if not isinstance(file, UploadFile):
+            return _bad_request(request, "settings.error.zip")
+        fd, upload_name = tempfile.mkstemp(prefix=".restore-upload-", suffix=".tmp", dir=data_dir)
+        os.close(fd)
+        fd, db_name = tempfile.mkstemp(prefix=".restore-db-", suffix=".tmp", dir=data_dir)
+        os.close(fd)
+        upload, staged = Path(upload_name), Path(db_name)
+        try:
+            await _receive(file, upload)
+            await asyncio.to_thread(_prepare_restore, upload, staged)
+            async with state.refresher.paused():
+                _swap_database(request.app, data_dir / DB_NAME, staged)
+        except RestoreError as exc:
+            return _bad_request(request, exc.key)
+        finally:
+            upload.unlink(missing_ok=True)
+            staged.unlink(missing_ok=True)
     finally:
-        await file.close()
-        upload.unlink(missing_ok=True)
-        staged.unlink(missing_ok=True)
+        await form.close()
     return _done(request, "restored")
