@@ -122,5 +122,8 @@
   "settings.maint.restore_button": "Restore backup",
   "settings.maint.restore_confirm": "Replace all current data with this backup?",
   "settings.error.swap": "The restore failed and the previous data was kept.",
-  "settings.error.swap_failed": "Restore failed and the app could not reopen the database. Your previous data is in the data folder (divanarr.db, or divanarr.db.prev if present); restart the app."
+  "settings.error.swap_failed": "Restore failed and the app could not reopen the database. Your previous data is in the data folder (divanarr.db, or divanarr.db.prev if present); restart the app.",
+  "settings.sources.seasons": "{n} seasons",
+  "settings.people.move_placeholder": "Move to…",
+  "app.description": "See which movies and seasons everyone in your household has watched, across Jellyfin, Plex and Tracearr."
 }

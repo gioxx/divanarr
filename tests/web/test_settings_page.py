@@ -400,3 +400,25 @@ def test_failure_before_replace_never_touches_live_file(seeded: TestClient, monk
     assert not (data_dir / "divanarr.db.prev").exists()
     assert "alice" in {p.name for p in seeded.app.state.people.list()}
     monkeypatch.undo()
+
+
+def test_settings_grid_does_not_overflow_on_narrow_screens(seeded: TestClient) -> None:
+    assert "grid-cols-1 gap-4 lg:grid-cols-2" in seeded.get("/settings").text
+
+
+def test_tracearr_seasons_run_uses_season_label(seeded: TestClient) -> None:
+    repo = seeded.app.state.repo
+    repo.record_run("tracearr-seasons", NOW, NOW, True, None, 7)
+    body = seeded.get("/settings").text
+    assert "7 seasons" in body
+    assert "7 watched items" not in body
+    seeded.cookies.set("lang", "it")
+    assert "7 stagioni" in seeded.get("/settings").text
+
+
+def test_move_select_has_disabled_placeholder(seeded: TestClient) -> None:
+    body = seeded.get("/settings").text
+    assert '<option value="" disabled selected>Move to…</option>' in body
+    seeded.cookies.set("lang", "it")
+    assert "Sposta in…" in seeded.get("/settings").text
+    assert seeded.post("/settings/accounts/plex-bob/move", data={"person_id": ""}).status_code == 400

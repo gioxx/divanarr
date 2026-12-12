@@ -30,7 +30,7 @@
 </div>
 {%- endif %}
 
-<div class="mt-4 grid gap-4 lg:grid-cols-2 lg:items-start">
+<div class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
   <div class="space-y-4">
     <section class="card" aria-labelledby="prefs-title">
       <h2 id="prefs-title" class="card-title">{{ t('settings.prefs.title') }}</h2>
@@ -70,7 +70,7 @@
             {%- endif %}
           </div>
           <p class="mt-0.5 text-sm text-muted">
-            {{ t('settings.sources.last', when=ago(run.finished_at)) }} · {{ t('settings.sources.facts', n=run.facts) }}
+            {{ t('settings.sources.last', when=ago(run.finished_at)) }} · {{ t('settings.sources.seasons' if name == 'tracearr-seasons' else 'settings.sources.facts', n=run.facts) }}
           </p>
           {%- if not run.ok and run.error %}
           <pre class="mt-2 whitespace-pre-wrap break-all rounded-xl bg-surface-2 p-3 font-mono text-xs leading-snug">{{ run.error }}</pre>

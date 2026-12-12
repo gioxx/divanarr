@@ -19,6 +19,7 @@
         <label for="move-{{ account.id }}" class="sr-only">{{ t('settings.people.move', user=account.username) }}</label>
         <div class="select-box min-w-0 flex-1">
           <select id="move-{{ account.id }}" name="person_id" class="select-input">
+            <option value="" disabled selected>{{ t('settings.people.move_placeholder') }}</option>
             {%- for other in people if other.id != person.id %}
             <option value="{{ other.id }}">{{ other.name }}</option>
             {%- endfor %}

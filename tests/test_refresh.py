@@ -211,3 +211,12 @@ async def test_rebind_swaps_repo_and_people(repo, tmp_path: Path):
     assert "plex" in other.last_runs()
     assert repo.last_runs() == {}
     other_conn.close()
+
+
+async def test_tracearr_seasons_run_records_seasons_fetched(repo):
+    tr = FakeTracearr(
+        shows=[("m2", ExternalIds(tmdb=20), "Unknown")],
+        show_seasons_map={"m2": [(1, 6), (2, 4)]},
+    )
+    await _make(repo, [tr], []).run()
+    assert repo.last_runs()["tracearr-seasons"]["facts"] == 2
