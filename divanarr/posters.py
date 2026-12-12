@@ -7,6 +7,7 @@ import hashlib
 import os
 import re
 import time
+import uuid
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
@@ -18,6 +19,11 @@ from divanarr.sources.jellyfin import jellyfin_auth_header
 
 PLACEHOLDER_TYPE = "image/svg+xml"
 _PLACEHOLDER_PATH = Path(__file__).parent / "web" / "static" / "img" / "placeholder.svg"
+
+RASTER_TYPES = frozenset(
+    {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}
+)
+MAX_BODY_BYTES = 10 * 1024 * 1024
 
 _JELLYFIN_RE = re.compile(r"jellyfin:([0-9a-f]{32}):([A-Za-z0-9]+)")
 _PLEX_RE = re.compile(r"plex:(/library/metadata/[0-9]+/(?:thumb|art)/[0-9]+)")
@@ -89,7 +95,7 @@ class PosterCache:
         sidecar = path.with_name(path.name + ".type")
         # Sidecar first: an image file is only visible once its type is on disk.
         for target, data in ((sidecar, media_type.encode()), (path, content)):
-            tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+            tmp = target.with_name(f"{target.name}.{uuid.uuid4().hex}.tmp")
             tmp.write_bytes(data)
             os.replace(tmp, target)
 
@@ -103,13 +109,20 @@ class PosterCache:
             return cached
         url, headers = request
         try:
-            response = await self._client.get(url, headers=headers)
+            async with self._client.stream("GET", url, headers=headers) as response:
+                media_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+                if response.status_code != 200 or media_type not in RASTER_TYPES:
+                    return _placeholder(), PLACEHOLDER_TYPE
+                chunks: list[bytes] = []
+                size = 0
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > MAX_BODY_BYTES:
+                        return _placeholder(), PLACEHOLDER_TYPE
+                    chunks.append(chunk)
         except httpx.HTTPError:
             return _placeholder(), PLACEHOLDER_TYPE
-        media_type = response.headers.get("content-type", "")
-        if response.status_code != 200 or not media_type.startswith("image/"):
-            return _placeholder(), PLACEHOLDER_TYPE
-        content = response.content
+        content = b"".join(chunks)
         try:
             await asyncio.to_thread(self._write, path, content, media_type)
         except OSError:

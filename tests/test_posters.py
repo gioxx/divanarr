@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 
 import httpx
+import pytest
 
 from divanarr.config import Settings
 from divanarr.posters import PosterCache, upstream_request
@@ -176,3 +177,52 @@ async def test_clear_counts_files(settings: Settings) -> None:
     assert list((settings.data_dir / "posters").iterdir()) == []
     assert cache.status() == {"files": 0, "bytes": 0}
     assert cache.clear() == 0
+
+
+async def test_svg_upstream_is_placeholder_not_cached(settings: Settings) -> None:
+    cache, _ = _cache(
+        settings,
+        lambda r: httpx.Response(
+            200, content=b"<svg/>", headers={"content-type": "image/svg+xml"}
+        ),
+    )
+    assert (await cache.get(JF))[1] == "image/svg+xml"
+    assert cache.status()["files"] == 0
+
+
+async def test_content_type_parameters_and_case_accepted(settings: Settings) -> None:
+    cache, _ = _cache(
+        settings,
+        lambda r: httpx.Response(
+            200, content=b"IMG", headers={"content-type": "Image/PNG; charset=binary"}
+        ),
+    )
+    assert (await cache.get(JF))[0] == b"IMG"
+    assert cache.status()["files"] == 1
+
+
+async def test_oversized_body_is_placeholder_not_cached(settings: Settings) -> None:
+    big = b"x" * (10 * 1024 * 1024 + 1)
+    cache, _ = _cache(
+        settings, lambda r: httpx.Response(200, content=big, headers={"content-type": "image/jpeg"})
+    )
+    assert (await cache.get(JF))[1] == "image/svg+xml"
+    assert cache.status()["files"] == 0
+
+
+def test_concurrent_writes_use_distinct_temp_paths(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = PosterCache(settings)
+    seen: list[str] = []
+    real = os.replace
+
+    def spy(src: object, dst: object) -> None:
+        seen.append(str(src))
+        real(src, dst)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "replace", spy)
+    path = cache._path(JF)
+    cache._write(path, b"A", "image/png")
+    cache._write(path, b"B", "image/png")
+    assert len(seen) == 4 and len(set(seen)) == 4
