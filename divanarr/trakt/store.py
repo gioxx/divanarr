@@ -270,12 +270,13 @@ class TokenKeeper:
         self._now = now
         self._locks: dict[int, asyncio.Lock] = {}
 
-    async def fresh(self, account: TraktAccount) -> Tokens:
+    async def fresh(self, account: TraktAccount, force: bool = False) -> Tokens:
+        """Valid tokens; `force` refreshes even unexpired ones (after a 401)."""
         lock = self._locks.setdefault(account.id, asyncio.Lock())
         async with lock:
             current = self._store.get_account(account.id)
             tokens = current.tokens if current else account.tokens
-            if self._now() < tokens.expires_at - REFRESH_MARGIN:
+            if not force and self._now() < tokens.expires_at - REFRESH_MARGIN:
                 return tokens
             renewed = await self._client.refresh(tokens)
             self._store.save_tokens(account.id, renewed)

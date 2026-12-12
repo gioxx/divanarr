@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -170,7 +171,8 @@ async def test_sends_and_records_ledger(repo, store, syncer):
     assert json.loads(run["skipped"]) == [["Movie 9", "before_baseline"]]
 
 
-async def test_failed_post_leaves_ledger_untouched(repo, store, syncer):
+async def test_failed_post_leaves_ledger_untouched(repo, store, syncer, caplog):
+    caplog.set_level(logging.DEBUG)
     seed_accounts(repo)
     repo.replace_facts(
         "jellyfin:alice", [movie("jellyfin:alice", 1), movie("jellyfin:alice", 9, watched_at=OLD)]
@@ -194,6 +196,8 @@ async def test_failed_post_leaves_ledger_untouched(repo, store, syncer):
     run_a = store.last_runs(a)[0]
     assert run_a["ok"] is False and run_a["error"] == "server:500"
     assert "access" not in json.dumps(run_a)
+    assert "access-a" not in caplog.text and "refresh-a" not in caplog.text
+    assert "secret body" not in caplog.text
 
     assert route_b.call_count == 1
     assert results[b].ok is True and results[b].sent_movies == 1
@@ -294,8 +298,13 @@ async def test_chunks_of_100(repo, store, syncer):
 
 
 async def test_failure_in_a_later_chunk_records_nothing(repo, store, syncer):
+    """Named by the plan; a failed later chunk keeps the chunks already accepted."""
     seed_accounts(repo)
-    repo.replace_facts("jellyfin:alice", [movie("jellyfin:alice", n) for n in range(1, 151)])
+    repo.replace_facts(
+        "jellyfin:alice",
+        [movie("jellyfin:alice", n) for n in range(1, 151)]
+        + [movie("jellyfin:alice", 999, watched_at=OLD)],
+    )
     acc = store.add_account("ta", tokens("a"), BASELINE)
 
     with respx.mock() as router:
@@ -305,8 +314,121 @@ async def test_failure_in_a_later_chunk_records_nothing(repo, store, syncer):
         results = await syncer.run()
 
     assert route.call_count == 2
-    assert results[acc].error == "server:502"
+    assert results[acc] == AccountResult(False, 100, 0, [], "server:502")
+    rows = ledger_rows(repo, acc)
+    assert len(rows) == 100
+    assert {r["origin"] for r in rows} == {"sync"}  # the hold waits for a successful run
+    run = store.last_runs(acc)[0]
+    assert (run["ok"], run["sent_movies"], run["error"]) == (False, 100, "server:502")
+
+
+async def test_next_run_sends_only_remaining_chunk(repo, store, syncer, clock):
+    seed_accounts(repo)
+    repo.replace_facts("jellyfin:alice", [movie("jellyfin:alice", n) for n in range(1, 151)])
+    acc = store.add_account("ta", tokens("a"), BASELINE)
+
+    with respx.mock() as router:
+        route = router.post(HISTORY).mock(
+            side_effect=[ok_response(None), httpx.Response(502)]  # type: ignore[arg-type]
+        )
+        await syncer.run()
+        route.side_effect = ok_response
+        clock.now = NOW + timedelta(hours=1)
+        results = await syncer.run()
+
+    assert route.call_count == 3
+    assert len(body(route.calls.last)["movies"]) == 50
+    assert results[acc] == AccountResult(True, 50, 0, [], None)
+    assert len(ledger_rows(repo, acc)) == 150
+
+
+async def test_cancel_between_chunks_keeps_committed_chunks(repo, store, tsettings, clock):
+    class CancelSecond(TraktClient):
+        calls = 0
+
+        async def add_history(self, tokens, payload):
+            CancelSecond.calls += 1
+            if CancelSecond.calls == 2:
+                raise asyncio.CancelledError
+            return {"added": {}, "not_found": {}}
+
+    syncer = _make_syncer(repo, store, tsettings, clock, client_cls=CancelSecond)
+    seed_accounts(repo)
+    repo.replace_facts("jellyfin:alice", [movie("jellyfin:alice", n) for n in range(1, 151)])
+    acc = store.add_account("ta", tokens("a"), BASELINE)
+
+    with pytest.raises(asyncio.CancelledError):
+        await syncer.run()
+
+    assert len(ledger_rows(repo, acc)) == 100
+
+
+async def test_auth_failure_refreshes_and_retries_once(repo, store, syncer):
+    seed_accounts(repo)
+    repo.replace_facts("jellyfin:alice", [movie("jellyfin:alice", 1)])
+    acc = store.add_account("ta", tokens("a"), BASELINE)
+    renewed = {"access_token": "access-new", "refresh_token": "refresh-new",
+               "expires_in": 7776000, "created_at": NOW.timestamp()}
+
+    with respx.mock() as router:
+        refresh = router.post(f"{API}/oauth/token").mock(
+            return_value=httpx.Response(200, json=renewed)
+        )
+        old = router.post(HISTORY, headers={"Authorization": "Bearer access-a"}).mock(
+            return_value=httpx.Response(401)
+        )
+        new = router.post(HISTORY, headers={"Authorization": "Bearer access-new"}).mock(
+            side_effect=ok_response
+        )
+        results = await syncer.run()
+
+    assert (refresh.call_count, old.call_count, new.call_count) == (1, 1, 1)
+    assert results[acc] == AccountResult(True, 1, 0, [], None)
+    assert store.get_account(acc).tokens.access_token == "access-new"
+    assert len(ledger_rows(repo, acc)) == 1
+
+
+async def test_auth_failure_twice_is_a_normal_failure(repo, store, syncer):
+    seed_accounts(repo)
+    repo.replace_facts("jellyfin:alice", [movie("jellyfin:alice", 1)])
+    acc = store.add_account("ta", tokens("a"), BASELINE)
+    renewed = {"access_token": "access-new", "refresh_token": "refresh-new",
+               "expires_in": 7776000, "created_at": NOW.timestamp()}
+
+    with respx.mock() as router:
+        refresh = router.post(f"{API}/oauth/token").mock(
+            return_value=httpx.Response(200, json=renewed)
+        )
+        history = router.post(HISTORY).mock(return_value=httpx.Response(401))
+        results = await syncer.run()
+
+    assert (refresh.call_count, history.call_count) == (1, 2)
+    assert results[acc] == AccountResult(False, 0, 0, [], "auth:401")
     assert ledger_rows(repo, acc) == []
+
+
+async def test_unexpected_error_recorded_and_next_account_runs(repo, store, syncer, caplog):
+    seed_accounts(repo)
+    repo.replace_facts("jellyfin:alice", [movie("jellyfin:alice", 1)])
+    a = store.add_account("ta", tokens("a"), BASELINE)
+    b = store.add_account("tb", tokens("b"), BASELINE)
+    original = store.sent_for
+
+    def sent_for(account_id):
+        if account_id == a:
+            raise RuntimeError("boom")
+        return original(account_id)
+
+    store.sent_for = sent_for  # type: ignore[method-assign]
+
+    with respx.mock() as router:
+        route = router.post(HISTORY).mock(side_effect=ok_response)
+        results = await syncer.run()
+
+    assert results[a] == AccountResult(False, 0, 0, [], "internal:None")
+    assert store.last_runs(a)[0]["error"] == "internal:None"
+    assert results[b].ok is True and route.call_count == 1
+    assert "access-" not in caplog.text
 
 
 async def test_not_found_counted_as_sent_and_listed(repo, store, syncer, clock):
@@ -518,3 +640,33 @@ def test_restore_rebinds_trakt_services(tsettings):
         assert [m["ids"]["tmdb"] for m in body(route.calls.last)["movies"]] == [1]
         assert state.trakt_store._repo is state.repo
         assert len(ledger_rows(state.repo, acc)) == 1
+
+
+async def test_refresh_sync_tasks_coalesce(tsettings):
+    from divanarr.web.app import create_app
+
+    class Gate:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.release = asyncio.Event()
+
+        async def run(self, account_id=None):
+            self.calls += 1
+            if self.calls == 1:
+                await self.release.wait()
+            return {}
+
+    app = create_app(tsettings, sources=[OneMovieSource()], start_background=False)
+    async with app.router.lifespan_context(app):
+        gate = Gate()
+        app.state.trakt_syncer = gate
+        await app.state.refresher.run()
+        await asyncio.sleep(0)  # the sync task starts and blocks in its first run
+        assert gate.calls == 1
+        for _ in range(3):
+            await app.state.refresher.run()
+            assert len(app.state.tasks) == 1
+        gate.release.set()
+        await asyncio.gather(*list(app.state.tasks))
+        assert gate.calls == 2  # the first run plus one coalesced rerun
+        assert app.state.tasks == set()

@@ -452,6 +452,8 @@ async def restore(request: Request) -> Response:
         try:
             await _receive(file, upload)
             await asyncio.to_thread(_prepare_restore, upload, staged)
+            # This may wait for a Trakt sync in flight, which can sleep up to the
+            # Retry-After cap (120 s) on a 429 before its single retry.
             async with state.refresher.paused(), _trakt_paused(state):
                 _swap_database(request.app, data_dir / DB_NAME, staged)
         except RestoreError as exc:

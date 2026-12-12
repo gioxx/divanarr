@@ -1,10 +1,14 @@
 """Trakt sync runner: plans each Trakt account, POSTs the plan, records the ledger.
 
 Per account: plan, then (only when there is something to send) get fresh tokens
-and POST in chunks of `CHUNK_SIZE`. The ledger changes only after every chunk
-succeeded, all in one transaction with the run record. On a Trakt or network
-error nothing reaches the ledger for that account; the run is recorded with
-the error kind and status (never tokens or bodies) and the next account runs.
+and POST in chunks of `CHUNK_SIZE`. Each chunk Trakt accepts is written to the
+ledger at once, in its own transaction, so a later failure or a cancellation
+never resends it. A 401/403 forces one token refresh and one retry of the chunk.
+Holds and count updates are written, with the run record, only when every chunk
+succeeded; otherwise they wait for the next successful run. On a Trakt or
+network error the run is recorded with the error kind and status (never tokens
+or bodies) and the counts actually sent, and the next account runs. Any other
+error is logged and recorded as `internal:None`.
 """
 
 from __future__ import annotations
@@ -24,12 +28,12 @@ from divanarr.config import Settings
 from divanarr.db import Repo
 from divanarr.models import Play, WatchFact
 from divanarr.people import PeopleService
-from divanarr.trakt.client import TraktClient, TraktError
+from divanarr.trakt.client import Tokens, TraktClient, TraktError
 from divanarr.trakt.planner import (
     TRACEARR_PREFIX,
     Candidate,
-    _display,
-    _ids_json,
+    display_name,
+    ids_json,
     payload,
     plan_account,
 )
@@ -40,6 +44,7 @@ logger = logging.getLogger("divanarr.trakt.sync")
 CHUNK_SIZE = 100
 MAX_STORED_SKIPPED = 50
 NOT_FOUND = "not_found"
+INTERNAL_ERROR = "internal:None"
 
 
 @dataclass
@@ -87,11 +92,11 @@ def _not_found_keys(response: Any) -> dict[str, set[tuple[str, str]]]:
 
 def _is_not_found(cand: Candidate, keys: dict[str, set[tuple[str, str]]]) -> bool:
     section = "movies" if cand.kind == "movie" else "shows"
-    return bool(_id_keys(_ids_json(cand.ids)) & keys[section])
+    return bool(_id_keys(ids_json(cand.ids)) & keys[section])
 
 
 def _name(cand: Candidate) -> str:
-    return _display(cand.kind, cand.title, cand.show_title, cand.season, cand.episode)
+    return display_name(cand.kind, cand.title, cand.show_title, cand.season, cand.episode)
 
 
 def _chunks(items: list[Candidate], size: int) -> Iterable[list[Candidate]]:
@@ -148,9 +153,14 @@ class TraktSyncer:
             facts, plays, account_sources = self._source_data()
             results: dict[int, AccountResult] = {}
             for account in accounts:
-                results[account.id] = await self._sync_account(
-                    account, facts, plays, account_sources
-                )
+                try:
+                    results[account.id] = await self._sync_account(
+                        account, facts, plays, account_sources
+                    )
+                except Exception:
+                    # Tracebacks carry no secrets: TraktError holds only kind and status.
+                    logger.exception("Trakt sync for account %s failed", account.id)
+                    results[account.id] = self._finish(account.id, [], [], INTERNAL_ERROR)
             return results
 
     def _source_data(self) -> tuple[list[WatchFact], list[Play], dict[str, str]]:
@@ -189,13 +199,21 @@ class TraktSyncer:
             now,
             "auto",
         )
+        sent: list[Candidate] = []
         not_found: list[tuple[str, str]] = []
         if plan.send:
             try:
                 tokens = await self._keeper.fresh(account)
                 for chunk in _chunks(plan.send, CHUNK_SIZE):
-                    response = await self._client.add_history(tokens, payload(chunk))
+                    tokens, response = await self._post(account, tokens, chunk)
                     keys = _not_found_keys(response)
+                    # Accepted by Trakt: commit this chunk now, so a later failure
+                    # or a cancellation never makes the next run send it again.
+                    with self._repo.transaction():
+                        self._store.record_sent(
+                            account.id, [_ledger_entry(c, "sync", now) for c in chunk]
+                        )
+                    sent.extend(chunk)
                     not_found.extend(
                         (_name(c), NOT_FOUND) for c in chunk if _is_not_found(c, keys)
                     )
@@ -204,25 +222,46 @@ class TraktSyncer:
                     f"{exc.kind}:{exc.status}" if isinstance(exc, TraktError) else "network:None"
                 )
                 logger.warning("Trakt sync for account %s failed: %s", account.id, error)
-                self._store.record_run(account.id, False, 0, 0, "[]", error)
-                return AccountResult(False, 0, 0, [], error)
+                return self._finish(account.id, sent, not_found, error)
 
-        skipped = plan.skipped + not_found
-        sent_movies = sum(1 for c in plan.send if c.kind == "movie")
-        sent_episodes = len(plan.send) - sent_movies
-        entries = [_ledger_entry(c, "sync", now) for c in plan.send]
-        entries += [_ledger_entry(c, "baseline", now) for c in plan.hold]
         with self._repo.transaction():
-            if entries:
-                self._store.record_sent(account.id, entries)
+            if plan.hold:
+                self._store.record_sent(
+                    account.id, [_ledger_entry(c, "baseline", now) for c in plan.hold]
+                )
             for sent_id, counts in plan.count_updates:
                 self._store.update_counts(sent_id, counts)
-            self._store.record_run(
-                account.id,
-                True,
-                sent_movies,
-                sent_episodes,
-                json.dumps(skipped[:MAX_STORED_SKIPPED]),
-                None,
-            )
-        return AccountResult(True, sent_movies, sent_episodes, skipped, None)
+            return self._finish(account.id, sent, plan.skipped + not_found, None)
+
+    async def _post(
+        self, account: TraktAccount, tokens: Tokens, chunk: list[Candidate]
+    ) -> tuple[Tokens, Any]:
+        """POST one chunk; after a 401/403, refresh the tokens and retry once."""
+        body = payload(chunk)
+        try:
+            return tokens, await self._client.add_history(tokens, body)
+        except TraktError as exc:
+            if exc.kind != "auth":
+                raise
+        tokens = await self._keeper.fresh(account, force=True)
+        return tokens, await self._client.add_history(tokens, body)
+
+    def _finish(
+        self,
+        account_id: int,
+        sent: list[Candidate],
+        skipped: list[tuple[str, str]],
+        error: str | None,
+    ) -> AccountResult:
+        """Record the run; the counts are those Trakt actually accepted."""
+        sent_movies = sum(1 for c in sent if c.kind == "movie")
+        sent_episodes = len(sent) - sent_movies
+        self._store.record_run(
+            account_id,
+            error is None,
+            sent_movies,
+            sent_episodes,
+            json.dumps(skipped[:MAX_STORED_SKIPPED]),
+            error,
+        )
+        return AccountResult(error is None, sent_movies, sent_episodes, skipped, error)

@@ -29,22 +29,36 @@ logger = logging.getLogger("divanarr.web")
 STATIC_DIR = Path(__file__).parent / "static"
 
 
-async def _sync_trakt(syncer: TraktSyncer) -> None:
-    try:
-        await syncer.run()
-    except Exception:
-        logger.exception("trakt sync failed")
+async def _sync_trakt(app: FastAPI) -> None:
+    """Run Trakt syncs until no refresh asked for another one meanwhile."""
+    state = app.state
+    while True:
+        state.trakt_rerun = False
+        try:
+            await state.trakt_syncer.run()
+        except Exception:
+            logger.exception("trakt sync failed")
+        if not state.trakt_rerun:
+            return
 
 
 def _after_refresh(app: FastAPI) -> None:
-    """Rebuild the catalog, then sync Trakt in the background when it is configured."""
+    """Rebuild the catalog, then sync Trakt in the background when it is configured.
+
+    At most one sync task exists: a refresh that ends while one is running only
+    asks it to run once more.
+    """
     rebuild_catalog(app)
-    syncer = app.state.trakt_syncer
-    if syncer is None:
+    state = app.state
+    if state.trakt_syncer is None:
         return
-    task = asyncio.get_running_loop().create_task(_sync_trakt(syncer))
-    app.state.tasks.add(task)
-    task.add_done_callback(app.state.tasks.discard)
+    if state.trakt_task is not None and not state.trakt_task.done():
+        state.trakt_rerun = True
+        return
+    task = asyncio.get_running_loop().create_task(_sync_trakt(app))
+    state.trakt_task = task
+    state.tasks.add(task)
+    task.add_done_callback(state.tasks.discard)
 
 
 def create_app(
@@ -72,6 +86,8 @@ def create_app(
         state.trakt_store = None
         state.trakt_keeper = None
         state.trakt_syncer = None
+        state.trakt_task = None
+        state.trakt_rerun = False
         if settings.has_trakt:
             state.trakt_client = TraktClient(settings)
             state.trakt_store = TraktStore(repo)

@@ -76,7 +76,7 @@ def _namespace(kind: MediaKind) -> Literal["movie", "show"]:
     return "movie" if kind == "movie" else "show"
 
 
-def _display(
+def display_name(
     kind: MediaKind,
     title: str,
     show_title: str | None,
@@ -304,7 +304,7 @@ def plan_account(
                 key: tuple = (o.kind, o.title, o.year)
             else:
                 key = (o.kind, o.show_title or o.title, o.season, o.episode)
-            no_ids[key] = _display(o.kind, o.title, o.show_title, o.season, o.episode)
+            no_ids[key] = display_name(o.kind, o.title, o.show_title, o.season, o.episode)
             continue
         if o.kind == "movie":
             groups[(o.kind, tid)].append(o)
@@ -318,7 +318,7 @@ def plan_account(
         title = head.title
         show_title = next((o.show_title for o in group if o.show_title), None)
         season, episode = head.season, head.episode
-        name = _display(head.kind, title, show_title, season, episode)
+        name = display_name(head.kind, title, show_title, season, episode)
         tokens = frozenset(t for o in group for t in o.ids.tokens(ns))
         counts = _family_counts(group)
         entry = _match(sent, head.kind, tokens, season, episode)
@@ -420,7 +420,7 @@ def _iso(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
-def _ids_json(ids: ExternalIds) -> dict[str, int | str]:
+def ids_json(ids: ExternalIds) -> dict[str, int | str]:
     out: dict[str, int | str] = {}
     tmdb = _valid_positive_int(ids.tmdb)
     if tmdb is not None:
@@ -440,7 +440,7 @@ def payload(cands: list[Candidate]) -> dict:
     shows: dict[tuple, dict[int, list[dict]]] = {}
     show_ids: dict[tuple, dict] = {}
     for c in cands:
-        ids = _ids_json(c.ids)
+        ids = ids_json(c.ids)
         if not ids:
             continue
         if c.kind == "movie":
