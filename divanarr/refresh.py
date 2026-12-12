@@ -114,6 +114,8 @@ class Refresher:
             for account in accounts:
                 facts[account.id] = await source.watched(account)
             seasons = await source.seasons()
+            library = getattr(source, "library", None)
+            inventory = await library() if library is not None else None
             total = sum(len(v) for v in facts.values())
             # One transaction, no awaits inside: readers see all of it or none of it.
             with self._repo.transaction():
@@ -121,6 +123,8 @@ class Refresher:
                 for account_id, account_facts in facts.items():
                     self._repo.replace_facts(account_id, account_facts)
                 self._repo.replace_seasons(source.name, seasons)
+                if inventory is not None:
+                    self._repo.replace_library(source.name, inventory, started)
                 self._repo.record_run(source.name, started, _now(), True, None, total)
         except Exception as exc:
             logger.exception("source %s failed", source.name)

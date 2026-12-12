@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from divanarr.config import Settings
+from divanarr.library import LibraryItem
 from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
 from divanarr.sources.http import make_client
 
@@ -36,6 +37,13 @@ def _ids(guids: list[Mapping[str, Any]] | None) -> ExternalIds:
         elif scheme == "tvdb":
             tvdb = _to_int(value)
     return ExternalIds(tmdb=tmdb, imdb=imdb, tvdb=tvdb)
+
+
+def _show_ids(
+    episode: Mapping[str, Any], shows: Mapping[str, Mapping[str, Any]]
+) -> ExternalIds:
+    show = shows.get(str(episode.get("grandparentRatingKey")), {})
+    return _ids(show.get("Guid"))
 
 
 def _poster(thumb: str | None) -> str | None:
@@ -162,6 +170,20 @@ class PlexSource:
                 facts.append(fact)
         return facts
 
+    async def library(self) -> list[LibraryItem]:
+        """Every movie and episode on the server, watched or not. Episodes carry show ids."""
+        out: list[LibraryItem] = []
+        for key in await self._sections("movie"):
+            for item in await self._all(key, 1):
+                out.append(LibraryItem("movie", _ids(item.get("Guid"))))
+        shows, episodes = await self._episode_scan()
+        for item in episodes:
+            season, episode = item.get("parentIndex"), item.get("index")
+            if season is None or episode is None:
+                continue
+            out.append(LibraryItem("episode", _show_ids(item, shows), season, episode))
+        return out
+
     @staticmethod
     def _fact(
         account: SourceAccount,
@@ -195,7 +217,7 @@ class PlexSource:
         return WatchFact(
             **common,
             kind="episode",
-            ids=_ids(show.get("Guid")),
+            ids=_show_ids(item, shows),
             season=season,
             episode=episode,
             poster=_poster(item.get("grandparentThumb")),

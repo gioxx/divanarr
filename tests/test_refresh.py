@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from divanarr.library import LibraryItem
 from divanarr.db import Repo, connect, migrate
 from divanarr.models import ExternalIds, Play, SeasonInfo, SourceAccount, WatchFact
 from divanarr.people import PeopleService
@@ -39,6 +40,7 @@ class FakeSource:
         self.fail_on: str | None = None
         self.calls = 0
         self.reset_calls = 0
+        self.library_items: list[LibraryItem] = []
 
     def reset_cache(self):
         self.reset_calls += 1
@@ -61,6 +63,11 @@ class FakeSource:
             raise RuntimeError("plex exploded")
         return list(self.facts_by_user.get(account.username, []))
 
+    async def library(self):
+        if self.fail_on == "library":
+            raise RuntimeError("library boom")
+        return list(self.library_items)
+
     async def seasons(self):
         if self.fail_on == "seasons":
             raise RuntimeError("seasons boom")
@@ -73,6 +80,7 @@ class FakeSource:
 class FakeTracearr(FakeSource):
     def __init__(self, shows, show_seasons_map, **kw):
         super().__init__("tracearr", ["alice"], direct=False, **kw)
+        self.library = None  # like the real Tracearr source: no inventory
         self.shows = shows
         self.show_seasons_map = show_seasons_map
         self.show_season_calls: list[str] = []
@@ -139,6 +147,30 @@ async def test_failed_source_keeps_previous_facts(repo):
     run = repo.last_runs()["plex"]
     assert run["ok"] is False and "plex exploded" in run["error"]
     assert done == [1, 1]
+
+
+async def test_refresh_stores_inventory_with_facts(repo):
+    jf = FakeSource("jellyfin", ["alice"], {"alice": [_fact("jellyfin-alice", "M", 1)]})
+    jf.library_items = [
+        LibraryItem("movie", ExternalIds(tmdb=1)),
+        LibraryItem("movie", ExternalIds(tmdb=2)),
+    ]
+    tr = FakeTracearr([], {})
+    await _make(repo, [jf, tr], []).run()
+    assert [i.ids.tmdb for i in repo.library_items()] == [1, 2]
+    assert set(repo.library_sources()) == {"jellyfin"}
+
+
+async def test_failed_source_keeps_previous_inventory(repo):
+    jf = FakeSource("jellyfin", ["alice"])
+    jf.library_items = [LibraryItem("movie", ExternalIds(tmdb=1))]
+    refresher = _make(repo, [jf], [])
+    await refresher.run()
+    jf.library_items = [LibraryItem("movie", ExternalIds(tmdb=9))]
+    jf.fail_on = "library"
+    await refresher.run()
+    assert [i.ids.tmdb for i in repo.library_items()] == [1]
+    assert repo.last_runs()["jellyfin"]["ok"] is False
 
 
 async def test_concurrent_runs_share_one_execution(repo):

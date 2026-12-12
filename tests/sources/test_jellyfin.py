@@ -256,3 +256,39 @@ async def test_items_by_id_with_no_ids_makes_no_request(settings: Settings):
         assert await source.items_by_id([]) == {}
         await source.aclose()
     assert not router.calls
+
+
+async def test_jellyfin_library_lists_unwatched_items_with_show_ids(settings: Settings):
+    movies = [
+        {"Id": "m1", "Type": "Movie", "Name": "Seen", "ProviderIds": {"Tmdb": "603"}},
+        {"Id": "m2", "Type": "Movie", "Name": "Unseen", "ProviderIds": {"Tmdb": "13"}},
+    ]
+    episodes = [
+        {"Id": "e1", "Type": "Episode", "SeriesId": "s-bb", "ParentIndexNumber": 1, "IndexNumber": 2},
+        {"Id": "e2", "Type": "Episode", "SeriesId": "s-bb", "ParentIndexNumber": 0, "IndexNumber": 1},
+        {"Id": "e3", "Type": "Episode", "SeriesId": "s-bb", "ParentIndexNumber": 1},
+    ]
+    seen_params: list[httpx.QueryParams] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        if params.get("IncludeItemTypes") == "Series":
+            return httpx.Response(200, json=load("series.json"))
+        seen_params.append(params)
+        assert "Filters" not in params
+        return page(movies + episodes)
+
+    with respx.mock() as router:
+        router.get(f"{BASE}/Items").mock(side_effect=handler)
+        source = JellyfinSource(settings)
+        items = await source.library()
+        await source.aclose()
+    assert seen_params[0]["IncludeItemTypes"] == "Movie,Episode"
+    assert seen_params[0]["Recursive"] == "true"
+    assert "ProviderIds" in seen_params[0]["Fields"]
+    assert [(i.kind, i.ids, i.season, i.episode) for i in items] == [
+        ("movie", ExternalIds(tmdb=603), None, None),
+        ("movie", ExternalIds(tmdb=13), None, None),
+        ("episode", ExternalIds(tmdb=1396, tvdb=81189), 1, 2),
+        ("episode", ExternalIds(tmdb=1396, tvdb=81189), 0, 1),
+    ]

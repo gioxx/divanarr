@@ -199,3 +199,34 @@ async def test_client_ownership(settings: Settings):
     own = PlexSource(settings)
     await own.aclose()
     assert own._client.is_closed
+
+
+async def test_plex_library_includes_unwatched_items(settings: Settings):
+    with respx.mock(assert_all_called=False) as router:
+        mock_defaults(router)
+        source = PlexSource(settings)
+        items = await source.library()
+        await source.aclose()
+    movies = [i for i in items if i.kind == "movie"]
+    episodes = [i for i in items if i.kind == "episode"]
+    assert [i.ids.tmdb for i in movies] == [603, 11, 12, 13]  # unwatched ones included
+    show_ids = ExternalIds(imdb="tt0903747", tvdb=81189)
+    assert [(i.ids, i.season, i.episode) for i in episodes] == [
+        (show_ids, 1, 1),
+        (show_ids, 1, 2),
+        (show_ids, 0, 1),
+        (ExternalIds(), 1, 1),
+        (show_ids, 2, 1),
+    ]
+
+
+async def test_plex_library_reuses_the_episode_scan(settings: Settings):
+    with respx.mock(assert_all_called=False) as router:
+        mock_defaults(router)
+        source = PlexSource(settings)
+        await source.seasons()
+        before = len(router.calls)
+        await source.library()
+        await source.aclose()
+        episode_calls = [c for c in router.calls[before:] if c.request.url.params.get("type") == "4"]
+    assert episode_calls == []

@@ -9,6 +9,7 @@ import httpx
 
 from divanarr import __version__
 from divanarr.config import Settings
+from divanarr.library import LibraryItem
 from divanarr.models import ExternalIds, MediaKind, SeasonInfo, SourceAccount, WatchFact
 from divanarr.sources.http import make_client
 
@@ -53,6 +54,13 @@ def _ids(provider_ids: Mapping[str, Any] | None) -> ExternalIds:
         imdb=imdb if isinstance(imdb, str) and imdb else None,
         tvdb=_to_int(provider_ids.get("Tvdb")),
     )
+
+
+def _series_ids(
+    episode: Mapping[str, Any], series: Mapping[str, Mapping[str, Any]]
+) -> ExternalIds:
+    show = series.get(episode.get("SeriesId") or "", {})
+    return _ids(show.get("ProviderIds"))
 
 
 def _poster(item_id: str | None, tag: str | None) -> str | None:
@@ -149,6 +157,24 @@ class JellyfinSource:
                 facts.append(fact)
         return facts
 
+    async def library(self) -> list[LibraryItem]:
+        """Every movie and episode on the server, watched or not. Episodes carry show ids."""
+        items = await self._items(
+            "/Items",
+            {"IncludeItemTypes": "Movie,Episode", "Recursive": "true", "Fields": "ProviderIds"},
+        )
+        series = await self._series("/Items")
+        out: list[LibraryItem] = []
+        for item in items:
+            if item.get("Type") == "Episode":
+                season, episode = item.get("ParentIndexNumber"), item.get("IndexNumber")
+                if season is None or episode is None:
+                    continue
+                out.append(LibraryItem("episode", _series_ids(item, series), season, episode))
+            else:
+                out.append(LibraryItem("movie", _ids(item.get("ProviderIds"))))
+        return out
+
     def _past_threshold(self, item: Mapping[str, Any]) -> bool:
         runtime = item.get("RunTimeTicks") or 0
         position = (item.get("UserData") or {}).get("PlaybackPositionTicks") or 0
@@ -177,7 +203,7 @@ class JellyfinSource:
                 **common,
                 kind="episode",
                 year=item.get("ProductionYear"),
-                ids=_ids(show.get("ProviderIds")),
+                ids=_series_ids(item, series),
                 season=season,
                 episode=episode,
                 poster=_poster(item.get("SeriesId"), item.get("SeriesPrimaryImageTag")),
