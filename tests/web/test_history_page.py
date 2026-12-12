@@ -149,3 +149,13 @@ def test_format_date_helper() -> None:
     assert i18n.format_date("it", datetime(2026, 12, 12, 23, 59, tzinfo=UTC)) == "12 dic 2026"
     assert i18n.format_date("en", datetime(2026, 3, 1, tzinfo=UTC)) == "Mar 1, 2026"
     assert i18n.format_date("en", None) == "—"
+
+
+def test_history_without_poster_uses_placeholder(seeded: TestClient) -> None:
+    alice = _person_id(seeded, "alice")
+    body = seeded.get("/history", params={"person": alice}).text
+    assert 'src="/static/img/placeholder.svg"' in body
+    show = _show_id(seeded, alice)
+    page = seeded.get(f"/history/{alice}/show/{show}").text
+    assert 'src="/static/img/placeholder.svg"' in page
+

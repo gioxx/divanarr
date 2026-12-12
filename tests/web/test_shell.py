@@ -134,3 +134,19 @@ def test_lang_toggle_name_contains_visible_text(client: TestClient) -> None:
     assert 'lang="en"' in button.group(0)
     assert 'aria-label="EN — Switch to English"' in button.group(0)
     assert re.sub(r"<[^>]+>", "", button.group(1)).strip() == "EN"
+
+
+def test_system_theme_follows_live_os_changes(client: TestClient) -> None:
+    body = client.get("/_shell").text
+    assert 'addEventListener("change"' in body
+    assert "prefers-color-scheme: dark" in body
+    client.cookies.set("theme", "dark")
+    assert 'addEventListener("change"' not in client.get("/_shell").text
+
+
+def test_meta_description_is_localized(client: TestClient) -> None:
+    client.cookies.set("lang", "en")
+    en = re.search(r'<meta name="description" content="([^"]+)"', client.get("/_shell").text)
+    client.cookies.set("lang", "it")
+    it = re.search(r'<meta name="description" content="([^"]+)"', client.get("/_shell").text)
+    assert en and it and en.group(1) != it.group(1)
