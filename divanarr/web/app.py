@@ -20,6 +20,7 @@ from divanarr.refresh import Refresher
 from divanarr.sources import Source, build_sources
 from divanarr.web import routes_all, routes_history, routes_misc, routes_settings
 from divanarr.web.deps import rebuild_catalog
+from divanarr.web.origin import SameOriginMiddleware
 
 logger = logging.getLogger("divanarr.web")
 STATIC_DIR = Path(__file__).parent / "static"
@@ -70,6 +71,7 @@ def create_app(
             state.conn.close()
 
     app = FastAPI(title="Divanarr", version=__version__, lifespan=lifespan)
+    app.add_middleware(SameOriginMiddleware)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(routes_misc.router)
     app.include_router(routes_all.router)
