@@ -230,7 +230,9 @@ def _validate_database(path: Path) -> None:
             raise RestoreError("settings.error.sqlite")
         try:
             repo = Repo(conn)
-            build_catalog(repo, PeopleService(repo))
+            people = PeopleService(repo)
+            people.monitored()
+            build_catalog(repo, people)
         except Exception:
             raise RestoreError("settings.error.sqlite") from None
     except sqlite3.Error:
@@ -304,6 +306,16 @@ def _make_prev(db_path: Path, prev: Path) -> None:
         raise
 
 
+def _keep_leftover_prev(prev: Path) -> None:
+    """A `.prev` left by an earlier failed rollback may be the only copy of old data."""
+    if not prev.exists():
+        return
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    kept = prev.with_name(f"{prev.name}-{stamp}")
+    os.replace(prev, kept)
+    logger.warning("found a leftover %s from an earlier restore; kept it as %s", prev, kept)
+
+
 def _swap_database(app, db_path: Path, staged: Path) -> None:
     """Replace the live database file and reconnect, rolling back on failure.
 
@@ -320,6 +332,11 @@ def _swap_database(app, db_path: Path, staged: Path) -> None:
 
 def _swap_database_locked(app, db_path: Path, staged: Path, lock: threading.RLock) -> None:
     prev = db_path.with_name(db_path.name + ".prev")
+    try:
+        _keep_leftover_prev(prev)
+    except OSError as exc:
+        logger.exception("could not set aside a leftover %s", prev)
+        raise RestoreError("settings.error.swap") from exc  # nothing touched yet
     app.state.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     app.state.conn.close()
     replaced = False

@@ -463,3 +463,24 @@ def test_restore_checkpoints_wal_and_keeps_the_shared_lock(seeded: TestClient) -
     assert "PRAGMA wal_checkpoint(TRUNCATE)" in statements
     assert state.repo.lock is old_lock
 
+
+def test_restore_keeps_an_existing_prev_file(seeded: TestClient) -> None:
+    data_dir = seeded.app.state.settings.data_dir
+    leftover = data_dir / "divanarr.db.prev"
+    leftover.write_bytes(b"left by an earlier failed restore")
+    assert _restore(seeded, _backup(seeded)).status_code == 303
+    kept = list(data_dir.glob("divanarr.db.prev-*"))
+    assert len(kept) == 1
+    assert kept[0].read_bytes() == b"left by an earlier failed restore"
+    assert not leftover.exists()
+
+
+def test_restore_rejects_crafted_monitored_value(seeded: TestClient, tmp_path: Path) -> None:
+    for value in ("5", "[[1]]", "not json"):
+        payload = _db_with(
+            tmp_path,
+            f"INSERT INTO kv (key, value) VALUES ('watched_by_all.people', '{value}');",
+        )
+        response = _restore(seeded, _zip_with({"divanarr.db": payload}))
+        assert response.status_code == 400, value
+    assert "alice" in {p.name for p in seeded.app.state.people.list()}
