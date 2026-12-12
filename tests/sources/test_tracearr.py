@@ -218,3 +218,70 @@ async def test_client_ownership(settings: Settings):
     await source.aclose()
     assert not client.is_closed
     await client.aclose()
+
+
+async def test_paging_stops_on_a_repeated_cursor(settings: Settings, caplog):
+    def page(cursor: str, user_id: str) -> dict:
+        body = load("users_page2.json")
+        body["data"][0]["id"] = user_id
+        body["meta"]["nextCursor"] = cursor
+        return body
+
+    with respx.mock() as router:
+        route = router.get(f"{API}/users").mock(
+            side_effect=[
+                httpx.Response(200, json=page("c1", "u-1")),
+                httpx.Response(200, json=page("c2", "u-2")),
+                httpx.Response(200, json=page("c1", "u-3")),
+                httpx.Response(200, json=page("c9", "u-4")),
+            ]
+        )
+        source = TracearrSource(settings, sleep=FakeSleep())
+        with caplog.at_level("WARNING", logger="divanarr.sources.tracearr"):
+            accounts = await source.accounts()
+        await source.aclose()
+    assert route.call_count == 3
+    assert [a.id for a in accounts] == ["tracearr:u-1", "tracearr:u-2", "tracearr:u-3"]
+    assert "repeated" in caplog.text
+
+
+async def test_paging_stops_at_the_page_cap(settings: Settings, caplog, monkeypatch):
+    from divanarr.sources import tracearr
+
+    monkeypatch.setattr(tracearr, "MAX_PAGES", 3)
+    counter = {"n": 0}
+
+    def endless(request: httpx.Request) -> httpx.Response:
+        counter["n"] += 1
+        body = load("users_page2.json")
+        body["meta"]["nextCursor"] = f"c{counter['n']}"
+        return httpx.Response(200, json=body)
+
+    with respx.mock() as router:
+        route = router.get(f"{API}/users").mock(side_effect=endless)
+        source = TracearrSource(settings, sleep=FakeSleep())
+        with caplog.at_level("WARNING", logger="divanarr.sources.tracearr"):
+            await source.accounts()
+        await source.aclose()
+    assert route.call_count == 3
+    assert "3 pages" in caplog.text
+
+
+async def test_rate_limit_sleeps_are_capped(settings: Settings):
+    sleep = FakeSleep()
+    with respx.mock() as router:
+        router.get(f"{API}/users").mock(
+            side_effect=[
+                httpx.Response(429, headers={"Retry-After": "3600"}),
+                httpx.Response(429, headers={"x-ratelimit-reset": "99999"}),
+                httpx.Response(
+                    200,
+                    json=load("users_page2.json"),
+                    headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": "500"},
+                ),
+            ]
+        )
+        source = TracearrSource(settings, sleep=sleep)
+        await source.accounts()
+        await source.aclose()
+    assert sleep.calls == [120, 120, 120]

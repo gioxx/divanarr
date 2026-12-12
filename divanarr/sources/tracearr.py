@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -12,11 +13,15 @@ from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
 from divanarr.posters import tracearr_poster_ref
 from divanarr.sources.http import make_client
 
+logger = logging.getLogger("divanarr.sources.tracearr")
+
 USERS_PAGE_SIZE = 100
 WATCHED_PAGE_SIZE = 500
 LOW_REMAINING = 5
 MAX_RETRIES = 3
 DEFAULT_BACKOFF_SECONDS = 10
+MAX_SLEEP_SECONDS = 120
+MAX_PAGES = 1000
 ACCOUNT_PREFIX = "tracearr:"
 
 
@@ -73,19 +78,21 @@ class TracearrSource:
                 wait = _int_header(resp.headers, "retry-after")
                 if wait is None:
                     wait = _int_header(resp.headers, "x-ratelimit-reset")
-                await self._sleep(DEFAULT_BACKOFF_SECONDS if wait is None else wait)
+                wait = DEFAULT_BACKOFF_SECONDS if wait is None else wait
+                await self._sleep(min(wait, MAX_SLEEP_SECONDS))
                 continue
             resp.raise_for_status()
             remaining = _int_header(resp.headers, "x-ratelimit-remaining")
             reset = _int_header(resp.headers, "x-ratelimit-reset")
             if remaining is not None and remaining < LOW_REMAINING and reset is not None:
-                await self._sleep(reset + 1)
+                await self._sleep(min(reset + 1, MAX_SLEEP_SECONDS))
             return resp.json()
 
     async def _paged(self, path: str, params: dict[str, str]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         cursor: str | None = None
-        while True:
+        seen: set[str] = set()
+        for _ in range(MAX_PAGES):
             page_params = dict(params)
             if cursor:
                 page_params["cursor"] = cursor
@@ -94,6 +101,12 @@ class TracearrSource:
             cursor = (body.get("meta") or {}).get("nextCursor")
             if not cursor:
                 return out
+            if cursor in seen:
+                logger.warning("%s returned a repeated cursor; stopping paging", path)
+                return out
+            seen.add(cursor)
+        logger.warning("%s still had more after %d pages; stopping paging", path, MAX_PAGES)
+        return out
 
     async def accounts(self) -> list[SourceAccount]:
         users = await self._paged("/users", {"pageSize": str(USERS_PAGE_SIZE)})
