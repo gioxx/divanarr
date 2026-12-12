@@ -88,7 +88,13 @@ class JellyfinSource:
         start = 0
         while True:
             resp = await self._client.get(
-                path, params={**params, "StartIndex": str(start), "Limit": str(PAGE_SIZE)}
+                path,
+                params={
+                    **params,
+                    "SortBy": "SortName,Id",  # stable order, so pages neither skip nor repeat
+                    "StartIndex": str(start),
+                    "Limit": str(PAGE_SIZE),
+                },
             )
             resp.raise_for_status()
             items = resp.json().get("Items") or []

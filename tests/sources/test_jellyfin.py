@@ -201,3 +201,19 @@ def test_build_sources_only_configured(settings: Settings):
     assert [s.name for s in build_sources(only_jf)] == ["jellyfin"]
     none = replace(only_jf, jellyfin_url=None)
     assert build_sources(none) == []
+
+
+async def test_paged_queries_use_a_stable_sort(settings: Settings):
+    with respx.mock() as router:
+        mock_items(
+            router,
+            played=load("played.json"),
+            resumable=load("resumable.json"),
+            series=load("series.json"),
+        )
+        source = JellyfinSource(settings)
+        await source.watched(ALICE)
+        await source.aclose()
+        calls = list(router.calls)
+    assert len(calls) == 3
+    assert all(c.request.url.params.get("SortBy") == "SortName,Id" for c in calls)
