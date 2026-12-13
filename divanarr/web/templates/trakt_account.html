@@ -52,21 +52,28 @@
             {%- if not r.ok %}
             <p class="break-words text-sm text-danger">{{ r.error }}</p>
             {%- endif %}
-            {%- for reason, names in r.groups.items() %}
-            <details class="disclosure{{ ' mt-2' if not loop.first or not r.ok }}">
-              <summary class="disclosure-summary">
-                <span>{{ t('trakt.skip.group', reason=t('trakt.skip.' ~ reason), n=names | length) }}</span>
-                <span class="disclosure-caret">{{ icon("back", "h-4 w-4 -rotate-90") }}</span>
+            {%- if r.groups or r.skipped_more %}
+            <details class="run-details{{ ' mt-1' if not r.ok }}">
+              <summary class="run-details-summary">
+                <span class="disclosure-caret">{{ icon("back", "h-3.5 w-3.5 -rotate-90") }}</span>
+                <span>{{ t('trakt.runs.skipped_details') }}</span>
               </summary>
-              <ul class="mt-2 max-h-72 divide-y divide-border overflow-y-auto overscroll-contain rounded-md border border-border">
-                {%- for name in names %}
-                <li class="break-words px-3 py-2.5 text-sm">{{ name }}</li>
+              <div class="mt-2 space-y-3">
+                {%- for reason, names in r.groups.items() %}
+                <div>
+                  <p class="text-xs font-semibold">{{ t('trakt.skip.group', reason=t('trakt.skip.' ~ reason), n=names | length) }}</p>
+                  <ul class="mt-1 max-h-60 divide-y divide-border overflow-y-auto overscroll-contain rounded-md border border-border">
+                    {%- for name in names %}
+                    <li class="break-words px-3 py-2 text-sm">{{ name }}</li>
+                    {%- endfor %}
+                  </ul>
+                </div>
                 {%- endfor %}
-              </ul>
+                {%- if r.skipped_more %}
+                <p class="text-xs text-muted">{{ t('trakt.run.skipped_more', n=fnum(r.skipped_more)) }}</p>
+                {%- endif %}
+              </div>
             </details>
-            {%- endfor %}
-            {%- if r.skipped_more %}
-            <p class="mt-2 text-sm text-muted">{{ t('trakt.run.skipped_more', n=fnum(r.skipped_more)) }}</p>
             {%- endif %}
           </td>
         </tr>

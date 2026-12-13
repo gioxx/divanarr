@@ -237,6 +237,7 @@
   "trakt.runs.movies": "Film",
   "trakt.runs.episodes": "Episodi",
   "trakt.runs.skipped": "Saltati",
+  "trakt.runs.skipped_details": "Titoli saltati",
   "trakt.runs.ok": "OK",
   "trakt.runs.failed": "Errore",
   "trakt.runs.details": "Dettagli dell'esecuzione {when}",

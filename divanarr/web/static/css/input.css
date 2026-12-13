@@ -109,6 +109,9 @@
   .data-table tbody tr:first-child > td {
     @apply px-3 py-2.5 align-middle font-mono text-xs;
   }
+  .data-table tbody th[scope="row"] {
+    @apply text-left;
+  }
   .data-table .num {
     @apply text-right tabular-nums;
   }
@@ -116,7 +119,16 @@
     @apply text-right;
   }
   .data-table-detail > td {
-    @apply px-3 pb-3 pt-0;
+    @apply px-3 pb-2.5 pt-0;
+  }
+  .run-details-summary {
+    @apply inline-flex min-h-6 cursor-pointer list-none items-center gap-1 rounded-sm text-xs text-muted hover:text-text;
+  }
+  .run-details-summary::-webkit-details-marker {
+    display: none;
+  }
+  .run-details[open] .disclosure-caret {
+    @apply rotate-180;
   }
 
   .side-item {
