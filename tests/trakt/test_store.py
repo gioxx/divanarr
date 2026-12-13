@@ -231,3 +231,67 @@ def test_trakt_schema_constraints(repo: Repo) -> None:
         table == "trakt_sent" and [c["name"] for c in conn.execute(f"PRAGMA index_info({name})")] == ["account_id"]
         for name, table in indexes.items()
     )
+
+
+def _title(kind: str, title_id: str, *tokens: str):
+    from divanarr.trakt.titles import RuleTitle
+
+    return RuleTitle(title_id, kind, title_id, None, None, frozenset(tokens), NOW)  # type: ignore[arg-type]
+
+
+def test_new_account_starts_with_initial_defaults(store: TraktStore) -> None:
+    from divanarr.trakt.planner import INITIAL_DEFAULTS, Defaults
+
+    acc = store.get_account(store.add_account("alice", tokens(), BASELINE))
+    assert acc is not None
+    assert (acc.default_movie_send, acc.default_show_send) == (True, False)
+    assert acc.defaults == Defaults(movie=True, show=False) == INITIAL_DEFAULTS
+
+
+def test_set_default_pins_unruled_known_titles_to_the_old_value(store: TraktStore) -> None:
+    a = store.add_account("alice", tokens(), BASELINE)
+    other = store.add_account("bob", tokens("b"), BASELINE)
+    store.set_rule(a, "show", frozenset({"show|tvdb:2"}), True)  # explicit: left alone
+    known = [
+        _title("show", "s1", "show|tvdb:1", "show|tmdb:1"),
+        _title("show", "s2", "show|tvdb:2"),
+        _title("movie", "m1", "movie|tmdb:9"),  # other kind: untouched
+    ]
+    store.set_default(a, "show", True, known)
+    acc = store.get_account(a)
+    assert acc is not None and acc.default_show_send is True and acc.default_movie_send is True
+    assert store.rules(a) == {
+        ("show", "show|tvdb:1"): False,
+        ("show", "show|tmdb:1"): False,
+        ("show", "show|tvdb:2"): True,
+    }
+    assert store.rules(other) == {}  # another account is not touched
+
+
+def test_set_default_to_the_same_value_writes_nothing(store: TraktStore) -> None:
+    a = store.add_account("alice", tokens(), BASELINE)
+    store.set_default(a, "movie", True, [_title("movie", "m1", "movie|tmdb:9")])
+    assert store.rules(a) == {}
+    assert store.get_account(a).default_movie_send is True  # type: ignore[union-attr]
+
+
+def test_set_default_back_and_forth_keeps_pins_and_new_titles_follow(store: TraktStore) -> None:
+    from divanarr.trakt.titles import receives
+
+    a = store.add_account("alice", tokens(), BASELINE)
+    old = _title("movie", "m1", "movie|tmdb:1")
+    store.set_default(a, "movie", False, [old])  # X -> Y: m1 pinned to Send
+    assert store.rules(a) == {("movie", "movie|tmdb:1"): True}
+    later = _title("movie", "m2", "movie|tmdb:2")  # first seen after the change
+    acc = store.get_account(a)
+    assert acc is not None
+    assert receives("movie", later.tokens, store.rules(a), acc.defaults) is False
+    store.set_default(a, "movie", True, [old, later])  # Y -> X: m2 pinned to Block
+    assert store.rules(a) == {
+        ("movie", "movie|tmdb:1"): True,
+        ("movie", "movie|tmdb:2"): False,
+    }
+    acc = store.get_account(a)
+    assert acc is not None and acc.defaults.movie is True
+    assert receives("movie", old.tokens, store.rules(a), acc.defaults) is True
+    assert receives("movie", later.tokens, store.rules(a), acc.defaults) is False

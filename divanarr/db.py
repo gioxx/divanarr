@@ -147,7 +147,13 @@ CREATE TABLE library_sources (
 );
 """
 
-_MIGRATIONS: list[str] = [_MIGRATION_1, _MIGRATION_2, _MIGRATION_3]
+# Per-account Trakt defaults for titles without a rule: movies Send, shows Block.
+_MIGRATION_4 = """
+ALTER TABLE trakt_accounts ADD COLUMN default_movie_send INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE trakt_accounts ADD COLUMN default_show_send INTEGER NOT NULL DEFAULT 0;
+"""
+
+_MIGRATIONS: list[str] = [_MIGRATION_1, _MIGRATION_2, _MIGRATION_3, _MIGRATION_4]
 SCHEMA_VERSION = len(_MIGRATIONS)
 
 

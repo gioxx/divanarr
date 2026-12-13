@@ -16,7 +16,7 @@ from divanarr.db import Repo, connect, migrate
 from divanarr.models import ExternalIds, SourceAccount, WatchFact
 from divanarr.people import PeopleService
 from divanarr.trakt.importer import ImportSummary, TraktImportError, import_old_backup
-from divanarr.trakt.planner import plan_account
+from divanarr.trakt.planner import INITIAL_DEFAULTS, plan_account
 from divanarr.trakt.client import Tokens, TraktClient
 from divanarr.trakt.store import SOURCE_PEOPLE_KEY, TokenKeeper, TraktStore
 from divanarr.trakt.sync import TraktSyncer
@@ -188,6 +188,8 @@ async def test_imports_accounts_tokens_and_baseline(tmp_path, repo, store, peopl
     assert bob.enabled is False
     assert bob.backlog_state == "pending"
     assert summary.seeded == {"trakt-alice": 0, "trakt-bob": 0}
+    # The old app has no per-account defaults: imported accounts keep the initial ones.
+    assert alice.defaults == bob.defaults == INITIAL_DEFAULTS
 
 
 async def test_enabled_defaults_to_true_and_json_sync_point_without_db(

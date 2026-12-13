@@ -55,7 +55,7 @@ def _fact(account_id: str, title: str, watched_at: datetime | None = NOW) -> Wat
 def test_migrate_is_idempotent(conn):
     migrate(conn)
     migrate(conn)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == db_module.SCHEMA_VERSION
 
 
 def test_connect_sets_pragmas(tmp_path: Path):
@@ -222,7 +222,7 @@ TRAKT_TABLES = {
 def test_migration_2_creates_trakt_tables(conn):
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert TRAKT_TABLES <= names
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == db_module.SCHEMA_VERSION
 
 
 def test_migration_2_on_v1_db_keeps_data(tmp_path: Path):
@@ -232,7 +232,7 @@ def test_migration_2_on_v1_db_keeps_data(tmp_path: Path):
     c.execute("INSERT INTO people (name) VALUES ('alice')")
     c.commit()
     migrate(c)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert c.execute("PRAGMA user_version").fetchone()[0] == db_module.SCHEMA_VERSION
     assert c.execute("SELECT username FROM accounts").fetchone()[0] == "alice"
     assert c.execute("SELECT name FROM people").fetchone()[0] == "alice"
     names = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -245,12 +245,12 @@ def test_shared_helpers_are_public():
 
     from divanarr.db import parse_utc, utc_iso
     from divanarr.models import valid_imdb, valid_positive_int
-    from divanarr.trakt.planner import send_allowed
+    from divanarr.trakt.planner import INITIAL_DEFAULTS, send_allowed
 
     when = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
     assert parse_utc(utc_iso(when)) == when
     assert valid_imdb("tt0000001") == "tt0000001" and valid_positive_int(-1) is None
-    assert send_allowed("movie", frozenset(), {}) is True
+    assert send_allowed("movie", frozenset(), {}, INITIAL_DEFAULTS) is True
 
 
 def test_no_private_helpers_cross_modules():
@@ -264,3 +264,22 @@ def test_no_private_helpers_cross_modules():
         assert not re.search(r"\bdb_module\._|from divanarr\.db import [^\n]*\b_", text), path
         if path.name == "routes_trakt.py":
             assert '"tracearr:"' not in text, "use TRACEARR_PREFIX"
+
+
+def test_migration_4_adds_account_defaults_to_existing_rows(tmp_path: Path):
+    c = connect(tmp_path / "v3.db")
+    for version, script in enumerate(
+        [db_module._MIGRATION_1, db_module._MIGRATION_2, db_module._MIGRATION_3], start=1
+    ):
+        c.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {version};\nCOMMIT;")
+    c.execute(
+        "INSERT INTO trakt_accounts (username, access_token, refresh_token, expires_at, "
+        "baseline_at) VALUES ('carol', 'a', 'r', '2026-12-12T10:00:00+00:00', "
+        "'2026-12-01T00:00:00+00:00')"
+    )
+    c.commit()
+    migrate(c)
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 4
+    row = c.execute("SELECT default_movie_send, default_show_send FROM trakt_accounts").fetchone()
+    assert (row[0], row[1]) == (1, 0)
+    c.close()

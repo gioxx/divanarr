@@ -3,9 +3,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from divanarr.models import ExternalIds, Play, WatchFact
-from divanarr.trakt.planner import plan_account
+from divanarr.trakt.planner import INITIAL_DEFAULTS, Defaults, plan_account
 from divanarr.trakt.titles import (
     NEW_WINDOW,
+    effective,
     filter_titles,
     letter_of,
     list_titles,
@@ -89,7 +90,7 @@ def test_tokens_of_resolves_a_title_id_to_every_token() -> None:
 def test_rule_state_and_receives_follow_planner_semantics(kind, rules, state, gets) -> None:
     tokens = frozenset({"a", "b"})
     assert rule_state(kind, tokens, rules) == state
-    assert receives(kind, tokens, rules) is gets
+    assert receives(kind, tokens, rules, INITIAL_DEFAULTS) is gets
 
 
 def test_receives_agrees_with_the_planner() -> None:
@@ -115,11 +116,11 @@ def test_receives_agrees_with_the_planner() -> None:
     plan = plan_account(account, facts, [], SOURCES, rules, [], timedelta(hours=24), NOW, "auto")
     sent = {c.title for c in plan.send}
     rows = {r.title: r for r in list_titles(facts, [], SOURCES)}
-    assert receives("show", rows["Split"].tokens, rules) is True
+    assert receives("show", rows["Split"].tokens, rules, account.defaults) is True
     assert {"X1", "X2", "X3"} <= sent  # the planner sends every episode of it
-    assert receives("show", rows["S"].tokens, rules) is False and "E" not in sent
-    assert receives("movie", rows["Blocked"].tokens, rules) is False and "Blocked" not in sent
-    assert receives("movie", rows["M"].tokens, rules) is True and "M" in sent
+    assert receives("show", rows["S"].tokens, rules, account.defaults) is False and "E" not in sent
+    assert receives("movie", rows["Blocked"].tokens, rules, account.defaults) is False and "Blocked" not in sent
+    assert receives("movie", rows["M"].tokens, rules, account.defaults) is True and "M" in sent
 
 
 def test_letter_of() -> None:
@@ -150,7 +151,7 @@ def _names(rows):
 
 def test_filter_titles_by_type_letter_and_search() -> None:
     rows = _rows()
-    common = dict(account_id=None, mode="all", rules={}, enabled=set(), now=NOW)
+    common = dict(account_id=None, mode="all", rules={}, defaults={}, enabled=set(), now=NOW)
     assert _names(filter_titles(rows, kind="movie", **common)) == {
         "The Matrix", "Amélie", "Zodiac", "1917"}
     assert _names(filter_titles(rows, kind="show", **common)) == {"Some Show", "Old Show"}
@@ -165,7 +166,7 @@ def test_filter_titles_unassigned_new_and_account() -> None:
         1: {("show", "show|tvdb:5"): True, ("movie", "movie|tmdb:1949"): False},
         2: {("movie", "movie|tmdb:1949"): False},
     }
-    base = dict(kind="all", rules=rules, now=NOW)
+    base = dict(kind="all", rules=rules, defaults={1: INITIAL_DEFAULTS}, now=NOW)
     unassigned = filter_titles(rows, mode="unassigned", account_id=None, enabled={1, 2}, **base)
     assert _names(unassigned) == {"Old Show", "Zodiac"}
     # A disabled account receives nothing for this purpose.
@@ -176,3 +177,34 @@ def test_filter_titles_unassigned_new_and_account() -> None:
     got = filter_titles(rows, mode="all", account_id=1, enabled={1, 2}, **base)
     assert _names(got) == {"The Matrix", "Amélie", "1917", "Some Show"}
     assert NEW_WINDOW == timedelta(days=14)
+
+
+@pytest.mark.parametrize(
+    ("kind", "rules", "defaults", "gets"),
+    [
+        ("movie", {}, Defaults(movie=False, show=True), False),
+        ("show", {}, Defaults(movie=False, show=True), True),
+        ("movie", {("movie", "a"): True}, Defaults(movie=False, show=False), True),
+        ("show", {("show", "b"): False}, Defaults(movie=True, show=True), False),
+    ],
+)
+def test_receives_falls_back_to_the_account_defaults(kind, rules, defaults, gets) -> None:
+    tokens = frozenset({"a", "b"})
+    assert receives(kind, tokens, rules, defaults) is gets
+    assert effective(kind, tokens, rules, defaults) is gets
+    # The explicit rule state does not depend on the defaults.
+    expected = "default" if not rules else ("send" if all(rules.values()) else "block")
+    assert rule_state(kind, tokens, rules) == expected
+
+
+def test_filter_titles_uses_each_account_defaults() -> None:
+    rows = _rows()
+    # Account 2 sends shows by default and blocks movies; account 1 keeps the initial ones.
+    defaults = {1: INITIAL_DEFAULTS, 2: Defaults(movie=False, show=True)}
+    base = dict(kind="all", rules={}, defaults=defaults, now=NOW)
+    got = filter_titles(rows, mode="all", account_id=2, enabled={1, 2}, **base)
+    assert _names(got) == {"Some Show", "Old Show"}
+    unassigned = filter_titles(rows, mode="unassigned", account_id=None, enabled={1, 2}, **base)
+    assert _names(unassigned) == set()
+    only_one = filter_titles(rows, mode="unassigned", account_id=None, enabled={1}, **base)
+    assert _names(only_one) == {"Some Show", "Old Show"}

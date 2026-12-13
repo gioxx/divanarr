@@ -223,7 +223,7 @@ def test_restore_accepts_v1_backup(seeded: TestClient, tmp_path: Path) -> None:
     assert response.headers["location"].startswith("/settings")
     state = seeded.app.state
     assert "dave" in {p.name for p in state.people.list()}
-    assert state.conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert state.conn.execute("PRAGMA user_version").fetchone()[0] == db_module.SCHEMA_VERSION
     assert state.conn.execute("SELECT COUNT(*) FROM trakt_accounts").fetchone()[0] == 0
     assert not list(state.settings.data_dir.glob("*.tmp"))
 
@@ -574,7 +574,7 @@ def test_upgrade_database_migrates_v1_staged_file(tmp_path: Path) -> None:
     staged = _v1_file(tmp_path / "staged.db")
     routes_settings._upgrade_database(staged)
     conn = sqlite3.connect(staged)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == routes_settings.SCHEMA_VERSION
     assert conn.execute("SELECT COUNT(*) FROM trakt_accounts").fetchone()[0] == 0
     conn.close()
     routes_settings._validate_database(staged)

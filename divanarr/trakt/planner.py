@@ -31,6 +31,22 @@ VIEW = "_view"  # comma-joined, sorted families counted for the current view
 EXCLUDED = "_excluded"  # a backlog title the user left out: never proposed again
 
 
+@dataclass(frozen=True)
+class Defaults:
+    """An account's outcome for a title with no explicit rule, per rule namespace."""
+
+    movie: bool
+    show: bool
+
+    def for_kind(self, kind: str) -> bool:
+        """`kind` is a rule namespace ("movie"/"show") or a media kind ("episode")."""
+        return self.movie if kind == "movie" else self.show
+
+
+# The defaults of a new account, and of every account before migration 4.
+INITIAL_DEFAULTS = Defaults(movie=True, show=False)
+
+
 @dataclass
 class Candidate:
     kind: MediaKind
@@ -178,12 +194,16 @@ def _merged_ids(group: list[_Obs]) -> ExternalIds:
 
 
 def send_allowed(
-    kind: MediaKind, tokens: frozenset[str], rules: dict[tuple[str, str], bool]
+    kind: MediaKind,
+    tokens: frozenset[str],
+    rules: dict[tuple[str, str], bool],
+    defaults: Defaults,
 ) -> bool:
+    """The explicit rule on the title, else the account default for its namespace."""
     rule_kind = _namespace(kind)
     found = [rules[(rule_kind, t)] for t in sorted(tokens) if (rule_kind, t) in rules]
     if not found:
-        return kind == "movie"
+        return defaults.for_kind(rule_kind)
     return all(found)  # on conflict, block wins
 
 
@@ -367,7 +387,7 @@ def plan_account(
             )
 
         rule_tokens = frozenset(show_tokens[title_id]) if kind == "episode" else tokens
-        allowed = send_allowed(head.kind, rule_tokens, rules)
+        allowed = send_allowed(head.kind, rule_tokens, rules, account.defaults)
         # A blocked title needs its ledger entry only for the silent count update.
         entry = (
             _match(ledger, head.kind, tokens, season, episode)

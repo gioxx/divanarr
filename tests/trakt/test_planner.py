@@ -694,3 +694,36 @@ def test_planner_is_pure():
     )
     root = Path(__file__).resolve().parents[2]
     subprocess.run([sys.executable, "-c", code], check=True, cwd=root)
+
+
+@pytest.mark.parametrize(
+    ("kind", "defaults", "expected"),
+    [
+        ("movie", planner.Defaults(movie=True, show=False), True),
+        ("movie", planner.Defaults(movie=False, show=True), False),
+        ("episode", planner.Defaults(movie=True, show=False), False),
+        ("episode", planner.Defaults(movie=False, show=True), True),
+    ],
+)
+def test_send_allowed_without_a_rule_follows_the_account_default(kind, defaults, expected):
+    assert planner.send_allowed(kind, frozenset({"x"}), {}, defaults) is expected
+
+
+def test_send_allowed_explicit_rule_beats_the_default():
+    rules = {("show", "x"): False, ("movie", "y"): True}
+    send_all = planner.Defaults(movie=True, show=True)
+    block_all = planner.Defaults(movie=False, show=False)
+    assert planner.send_allowed("episode", frozenset({"x"}), rules, send_all) is False
+    assert planner.send_allowed("movie", frozenset({"y"}), rules, block_all) is True
+
+
+def test_plan_sends_an_unruled_episode_when_the_show_default_is_send():
+    from dataclasses import replace
+
+    when = NOW - timedelta(hours=1)
+    facts = [episode("jellyfin:alice", show_ids=ExternalIds(tvdb=77), watched_at=when)]
+    blocked = plan(facts=facts)
+    assert blocked.send == [] and [r for _, r in blocked.skipped] == ["rule"]
+    acct = replace(account(), default_show_send=True)
+    sent = plan_account(acct, facts, [], SOURCES, {}, [], WINDOW, NOW, "auto")
+    assert [c.kind for c in sent.send] == ["episode"]

@@ -9,6 +9,7 @@ written here is found by the planner whichever id a source reports.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
@@ -16,7 +17,7 @@ from typing import Literal
 from divanarr.keys import TitleIndex
 from divanarr.library import LibraryIndex
 from divanarr.models import ExternalIds, Play, WatchFact
-from divanarr.trakt.planner import TRACEARR_PREFIX, send_allowed
+from divanarr.trakt.planner import INITIAL_DEFAULTS, TRACEARR_PREFIX, Defaults, send_allowed
 from divanarr.web.text import fold
 
 NEW_WINDOW = timedelta(days=14)
@@ -127,9 +128,12 @@ def rule_state(kind: str, tokens: frozenset[str], rules: Rules) -> RuleState:
     return "send" if all(found) else "block"
 
 
-def receives(kind: str, tokens: frozenset[str], rules: Rules) -> bool:
-    """Whether the account would be sent the title: the rule, else movies yes and shows no."""
-    return send_allowed("movie" if kind == "movie" else "episode", tokens, rules)
+def receives(kind: str, tokens: frozenset[str], rules: Rules, defaults: Defaults) -> bool:
+    """Whether the account would be sent the title: the rule, else the account default."""
+    return send_allowed("movie" if kind == "movie" else "episode", tokens, rules, defaults)
+
+
+effective = receives  # the Send/Block state a rule control shows
 
 
 def letter_of(title: str) -> str:
@@ -149,14 +153,22 @@ def filter_titles(
     letter: str = "",
     q: str = "",
     rules: dict[int, Rules],
+    defaults: Mapping[int, Defaults],
     enabled: set[int],
     now: datetime,
 ) -> list[RuleTitle]:
-    """`kind` all|movie|show; `mode` all|unassigned|new; `rules` per account id.
+    """`kind` all|movie|show; `mode` all|unassigned|new; `rules`, `defaults` per account id.
+
+    An account missing from `defaults` uses `INITIAL_DEFAULTS`.
 
     unassigned: no enabled account would receive the title.
     new: first seen within `NEW_WINDOW` and no explicit rule on any account.
     """
+    def gets(account: int, t: RuleTitle) -> bool:
+        return receives(
+            t.kind, t.tokens, rules.get(account, {}), defaults.get(account, INITIAL_DEFAULTS)
+        )
+
     needle = fold(q.strip())
     out: list[RuleTitle] = []
     for t in titles:
@@ -166,11 +178,9 @@ def filter_titles(
             continue
         if needle and needle not in fold(t.title):
             continue
-        if account_id is not None and not receives(t.kind, t.tokens, rules.get(account_id, {})):
+        if account_id is not None and not gets(account_id, t):
             continue
-        if mode == "unassigned" and any(
-            receives(t.kind, t.tokens, rules.get(a, {})) for a in enabled
-        ):
+        if mode == "unassigned" and any(gets(a, t) for a in enabled):
             continue
         if mode == "new":
             if t.first_seen is None or now - t.first_seen > NEW_WINDOW:

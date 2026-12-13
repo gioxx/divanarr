@@ -293,7 +293,7 @@ def _row_view(
                 "account_id": a.id,
                 "username": a.username,
                 "state": state,
-                "sends": receives(title.kind, title.tokens, rules[a.id]),
+                "sends": receives(title.kind, title.tokens, rules[a.id], a.defaults),
             }
         )
     return {
@@ -341,7 +341,8 @@ def titles_page(
         listed = filter_in_library(listed, library)
     found = filter_titles(
         listed, kind=kind, mode=mode, account_id=account_id, letter=letter, q=q,
-        rules=rules, enabled={a.id for a in accounts if a.enabled}, now=datetime.now(UTC),
+        rules=rules, defaults={a.id: a.defaults for a in accounts},
+        enabled={a.id for a in accounts if a.enabled}, now=datetime.now(UTC),
     )
     # Keyset paging: continue strictly after the last row seen, whatever changed since.
     rest = [t for t in found if after_key is None or sort_key(t) > after_key]
@@ -460,7 +461,9 @@ def _account_page(
 ) -> Response:
     store = request.app.state.trakt_store
     rules = store.rules(account.id)
-    receiving = sum(1 for t in _titles(request) if receives(t.kind, t.tokens, rules))
+    receiving = sum(
+        1 for t in _titles(request) if receives(t.kind, t.tokens, rules, account.defaults)
+    )
     return render(
         request, "trakt_account.html",
         a=_account_view(request, account),

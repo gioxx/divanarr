@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from divanarr.db import Repo, parse_utc, utc_iso
 from divanarr.people import PeopleService
 from divanarr.trakt.client import Tokens, TraktClient
+from divanarr.trakt.planner import INITIAL_DEFAULTS, Defaults
+
+if TYPE_CHECKING:  # the titles module is catalog logic; only its row type is needed
+    from divanarr.trakt.titles import RuleTitle
 
 SOURCE_PEOPLE_KEY = "trakt.source_people"
 REFRESH_MARGIN = timedelta(seconds=60)
@@ -24,6 +28,13 @@ class TraktAccount:
     enabled: bool
     baseline_at: datetime
     backlog_state: str
+    # Outcome for a title with no explicit rule (migration 4).
+    default_movie_send: bool = INITIAL_DEFAULTS.movie
+    default_show_send: bool = INITIAL_DEFAULTS.show
+
+    @property
+    def defaults(self) -> Defaults:
+        return Defaults(movie=self.default_movie_send, show=self.default_show_send)
 
 
 @dataclass
@@ -65,6 +76,8 @@ class TraktStore:
             enabled=bool(row["enabled"]),
             baseline_at=_require(row["baseline_at"]),
             backlog_state=row["backlog_state"],
+            default_movie_send=bool(row["default_movie_send"]),
+            default_show_send=bool(row["default_show_send"]),
         )
 
     def add_account(self, username: str, tokens: Tokens, baseline_at: datetime) -> int:
@@ -174,6 +187,45 @@ class TraktStore:
                         "DO UPDATE SET send = excluded.send",
                         (account_id, kind, token, int(send)),
                     )
+
+    def set_default(
+        self,
+        account_id: int,
+        kind: Literal["movie", "show"],
+        send: bool,
+        known: Iterable[RuleTitle],
+    ) -> None:
+        """Store the account default for `kind`, keeping every known title as it was.
+
+        When the value changes, each title of `kind` in `known` with no explicit rule
+        for the account gets one with the old default, in the same transaction, so
+        only titles that appear later follow the new default.
+        """
+        column = {"movie": "default_movie_send", "show": "default_show_send"}[kind]
+        with self._repo.transaction():
+            row = self._conn.execute(
+                f"SELECT {column} FROM trakt_accounts WHERE id = ?", (account_id,)
+            ).fetchone()
+            if row is None:
+                raise LookupError(f"Trakt account {account_id} not found")
+            old = bool(row[0])
+            if old == send:
+                return
+            ruled = {
+                r["token"]
+                for r in self._conn.execute(
+                    "SELECT token FROM trakt_rules WHERE account_id = ? AND kind = ?",
+                    (account_id, kind),
+                )
+            }
+            for title in known:
+                if title.kind != kind or not title.tokens or title.tokens & ruled:
+                    continue
+                self.set_rule(account_id, kind, title.tokens, old)
+                ruled |= title.tokens
+            self._conn.execute(
+                f"UPDATE trakt_accounts SET {column} = ? WHERE id = ?", (int(send), account_id)
+            )
 
     def sent_for(self, account_id: int) -> list[SentEntry]:
         with self._repo.lock:
