@@ -433,3 +433,43 @@ def test_upsert_plays_never_blanks_stored_ids(repo):
     assert repo.latest_play_started_at() == t
     assert repo.plays_since(t + timedelta(seconds=1)) == []
     assert [p.play_id for p in repo.plays_since(t)] == ["a"]
+
+
+UPSTREAM = "http://192.0.2.5:32400/library/sections/1/all?type=1"
+
+
+def _status_error(code: int):
+    import httpx
+
+    request = httpx.Request("GET", UPSTREAM)
+    response = httpx.Response(code, request=request)
+    return httpx.HTTPStatusError(f"Server error '{code}' for url '{UPSTREAM}'", request=request, response=response)
+
+
+def _transport_error(cls):
+    import httpx
+
+    return cls(f"All connection attempts failed for {UPSTREAM}", request=httpx.Request("GET", UPSTREAM))
+
+
+@pytest.mark.parametrize(
+    "make, expected",
+    [
+        (lambda: _status_error(502), "HTTP 502"),
+        (lambda: _transport_error(__import__("httpx").ConnectError), "ConnectError"),
+        (lambda: _transport_error(__import__("httpx").ReadTimeout), "timeout"),
+        (lambda: RuntimeError(f"failed at {UPSTREAM} badly"), "failed at <url> badly"),
+    ],
+)
+async def test_stored_error_never_carries_an_upstream_url(repo, make, expected, caplog):
+    src = FakeSource("plex", ["alice"], {"alice": [_fact("plex-alice", "PA", 2)]})
+
+    async def boom():
+        raise make()
+
+    src.accounts = boom
+    await _make(repo, [src], []).run()
+    run = repo.last_runs()["plex"]
+    assert run["ok"] is False
+    assert run["error"] == expected
+    assert "192.0.2.5" not in run["error"]

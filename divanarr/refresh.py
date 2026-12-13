@@ -3,9 +3,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+
+import httpx
 
 from divanarr.db import Repo
 from divanarr.keys import TitleIndex
@@ -17,6 +20,22 @@ from divanarr.sources import Source
 logger = logging.getLogger("divanarr.refresh")
 
 ERROR_MAX_LENGTH = 500
+_URL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s'\"]+")
+
+
+def safe_error(exc: BaseException) -> str:
+    """The error text stored for the pages: never an upstream URL (it maps the LAN).
+
+    HTTP errors become their status code or transport failure; the full message,
+    which carries the URL but no keys (they travel in headers), stays in the log.
+    """
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}"
+    if isinstance(exc, httpx.TimeoutException):
+        return "timeout"
+    if isinstance(exc, httpx.HTTPError):
+        return type(exc).__name__
+    return _URL_RE.sub("<url>", str(exc))[:ERROR_MAX_LENGTH]
 FALLBACK_RUN_NAME = "tracearr-seasons"
 PLAYS_RUN_NAME = "tracearr-plays"
 PLAYS_OVERLAP = timedelta(days=2)
@@ -128,7 +147,7 @@ class Refresher:
                 self._repo.record_run(source.name, started, _now(), True, None, total)
         except Exception as exc:
             logger.exception("source %s failed", source.name)
-            error = str(exc)[:ERROR_MAX_LENGTH]
+            error = safe_error(exc)
             self._repo.record_run(source.name, started, _now(), False, error, 0)
             per_source[source.name] = (False, error, 0)
             return None
@@ -168,7 +187,7 @@ class Refresher:
                     candidates.setdefault(media_id, (ids, title))
         except Exception as exc:
             logger.exception("tracearr show listing failed")
-            error = str(exc)[:ERROR_MAX_LENGTH]
+            error = safe_error(exc)
             self._repo.record_run(FALLBACK_RUN_NAME, started, _now(), False, error, 0)
             if hasattr(source, "plays"):
                 self._repo.record_run(PLAYS_RUN_NAME, started, _now(), False, error, 0)
@@ -192,7 +211,7 @@ class Refresher:
         except Exception as exc:
             logger.exception("tracearr plays failed")
             self._repo.record_run(
-                PLAYS_RUN_NAME, started, _now(), False, str(exc)[:ERROR_MAX_LENGTH], 0
+                PLAYS_RUN_NAME, started, _now(), False, safe_error(exc), 0
             )
 
     async def _tracearr_fallback(
@@ -224,5 +243,5 @@ class Refresher:
         except Exception as exc:
             logger.exception("tracearr season fallback failed")
             self._repo.record_run(
-                FALLBACK_RUN_NAME, started, _now(), False, str(exc)[:ERROR_MAX_LENGTH], 0
+                FALLBACK_RUN_NAME, started, _now(), False, safe_error(exc), 0
             )
