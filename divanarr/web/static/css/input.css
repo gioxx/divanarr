@@ -363,22 +363,37 @@
 @layer components {
   /* Trakt titles and rules, account page */
   .rule-row {
-    @apply flex min-h-[5.5rem] items-start gap-3 rounded-md border border-border bg-surface p-2.5;
+    @apply grid min-h-[5.5rem] grid-cols-[3.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-3 rounded-md border border-border bg-surface p-2.5 md:flex md:items-center md:gap-4;
   }
-  .rule-chip {
-    @apply inline-flex min-h-11 max-w-full items-center gap-2 rounded-md border px-4 text-sm font-semibold transition-colors;
+  .rule-row > div:first-of-type {
+    @apply md:flex-1;
   }
-  .rule-chip-state {
-    @apply shrink-0 text-xs font-medium;
+  .rule-accounts {
+    @apply col-span-2 flex min-w-0 flex-col gap-3 md:shrink-0 md:flex-row md:gap-4;
   }
-  .rule-chip[data-state="send"] {
-    @apply border-accent bg-accent text-accent-text;
+  .rule-control {
+    @apply flex min-w-0 flex-col gap-1;
   }
-  .rule-chip[data-state="block"] {
-    @apply border-danger bg-surface text-danger;
+  .rule-control .segmented {
+    @apply w-full bg-surface md:w-auto;
   }
-  .rule-chip[data-state="default"] {
-    @apply border-dashed border-border bg-surface-2 text-muted;
+  .rule-control .segment {
+    @apply flex-1 md:px-3;
+  }
+  .segment[data-state="block"][aria-pressed="true"] {
+    @apply bg-danger text-danger-text hover:text-danger-text;
+  }
+  .segment[data-state="default"][aria-pressed="true"] {
+    @apply bg-surface-2 text-text ring-1 ring-inset ring-border hover:text-text;
+  }
+  .filter-toggle {
+    @apply relative flex h-12 w-12 shrink-0 cursor-pointer list-none items-center justify-center rounded-md border border-border bg-surface text-text md:hidden;
+  }
+  .filter-toggle::-webkit-details-marker {
+    display: none;
+  }
+  .filter-badge {
+    @apply absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded bg-accent px-1 font-mono text-[11px] font-semibold text-accent-text;
   }
   /* A disclosure below md; from md the script opens it and hides the summary. */
   .filters[data-inline] > summary {

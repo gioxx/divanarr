@@ -129,7 +129,7 @@ def test_load_more_skips_nothing_when_a_row_leaves_the_filtered_view(tclient: Te
     more = _more(first)
     # tap the first row's chip: it now sends, so it leaves the "unassigned" view
     tclient.post("/trakt/rules", data={"account_id": carol, "kind": "show",
-                                       "title_id": "show|tvdb:500"}, headers=HX)
+                                       "title_id": "show|tvdb:500", "state": "send"}, headers=HX)
     rest = _titles(tclient.get(more, headers=HX).text)
     assert rest == [f"Show {n:03d}" for n in range(50, 55)]
 
@@ -141,54 +141,111 @@ def test_titles_ignores_odd_digits_in_numeric_params(tclient: TestClient) -> Non
     assert tclient.get("/trakt/titles?account=%D9%A3").status_code == 200  # arabic three
 
 
-def test_rule_chip_cycles_and_swaps_row(tclient: TestClient) -> None:
+def _pressed(html: str) -> list[str]:
+    """The values of the pressed segments, in document order."""
+    out = []
+    for tag in re.findall(r'<button type="submit" name="state"[^>]*>', html):
+        if 'aria-pressed="true"' in tag:
+            out.append(re.search(r'value="(\w+)"', tag).group(1))
+    return out
+
+
+def test_rule_control_sets_explicit_state_and_swaps_row(tclient: TestClient) -> None:
     _seed(tclient)
     store = tclient.app.state.trakt_store
     carol = _account(tclient, "carol")
     _account(tclient, "dave")
-    page = tclient.get("/trakt/titles?q=matrix").text
-    assert 'data-state="default"' in page and "Default: send" in page
-    assert "Activate to change the rule" in page
-    assert re.search(r'class="rule-chip"[^>]* title=', page) is None
     form = {"account_id": str(carol), "kind": "movie", "title_id": "movie|tmdb:603"}
 
-    def post() -> str:
-        resp = tclient.post("/trakt/rules", data=form, headers=HX)
+    def post(state: str) -> str:
+        resp = tclient.post("/trakt/rules", data={**form, "state": state}, headers=HX)
         assert resp.status_code == 200
         assert "<html" not in resp.text and resp.text.count("<li") == 1  # only that row
         assert resp.text.count("The Matrix") >= 1
         return resp.text
 
-    sent = post()
-    assert store.rules(carol) == {("movie", "movie|tmdb:603"): True}
-    carol_chip = re.search(r'data-state="(\w+)"[^>]*>\s*<span[^>]*>carol', sent)
-    assert carol_chip and carol_chip.group(1) == "send"
-    assert sent.count('data-state="default"') == 1  # dave is untouched
-    post()
-    assert store.rules(carol) == {("movie", "movie|tmdb:603"): False}
-    blocked = post()  # block -> default deletes the rule
+    key = ("movie", "movie|tmdb:603")
+    sent = post("send")
+    assert store.rules(carol) == {key: True}
+    assert _pressed(sent) == ["send", "default"]  # carol sends, dave is untouched
+    post("send")  # no cycling
+    assert store.rules(carol) == {key: True}
+    blocked = post("block")
+    assert store.rules(carol) == {key: False}
+    assert _pressed(blocked) == ["block", "default"]
+    cleared = post("default")
     assert store.rules(carol) == {}
-    assert blocked.count('data-state="default"') == 2
-    # a show shows its effective default as block
-    show = tclient.get("/trakt/titles?q=some").text
-    assert "Default: block" in show
+    assert _pressed(cleared) == ["default", "default"]
 
 
-def test_rule_chip_plain_form_redirects_back(tclient: TestClient) -> None:
+def test_rule_control_markup(tclient: TestClient) -> None:
+    _seed(tclient)
+    carol = _account(tclient, "carol")
+    _account(tclient, "dave")
+    page = tclient.get("/trakt/titles?q=matrix").text
+    for name in ("carol", "dave"):
+        assert re.search(rf'role="group" aria-label="[^"]*{name}[^"]*"', page)
+    buttons = re.findall(r'<button type="submit" name="state" value="(\w+)"', page)
+    assert buttons == ["default", "send", "block"] * 2
+    assert page.count('aria-pressed="true"') == 2  # one per account
+    assert page.count("Default: send") == 2
+    tclient.post("/trakt/rules", data={"account_id": carol, "kind": "movie",
+                                       "title_id": "movie|tmdb:603", "state": "block"}, headers=HX)
+    page = tclient.get("/trakt/titles?q=matrix").text
+    assert page.count("Default: send") == 1  # only dave is still on default
+    assert "Activate to change the rule" not in page
+
+
+def test_rule_missing_or_invalid_state_is_400(tclient: TestClient) -> None:
+    _seed(tclient)
+    carol = _account(tclient, "carol")
+    form = {"account_id": str(carol), "kind": "movie", "title_id": "movie|tmdb:603"}
+    for data in (form, {**form, "state": "bogus"}):
+        assert tclient.post("/trakt/rules", data=data).status_code == 400
+        assert tclient.post("/trakt/rules", data=data, headers=HX).status_code == 400
+    assert tclient.app.state.trakt_store.rules(carol) == {}
+
+
+def test_rule_plain_form_redirects_back(tclient: TestClient) -> None:
     _seed(tclient)
     carol = _account(tclient, "carol")
     form = {"account_id": str(carol), "kind": "movie", "title_id": "movie|tmdb:603",
-            "next": "/trakt/titles?q=matrix"}
+            "next": "/trakt/titles?q=matrix", "state": "block"}
     resp = tclient.post("/trakt/rules", data=form)
     assert resp.status_code == 303 and resp.headers["location"] == "/trakt/titles?q=matrix"
+    assert tclient.app.state.trakt_store.rules(carol) == {("movie", "movie|tmdb:603"): False}
     form["next"] = "https://evil.example/"
     assert tclient.post("/trakt/rules", data=form).headers["location"] == "/trakt/titles"
+
+
+def test_rule_row_long_names_do_not_overflow(tclient: TestClient) -> None:
+    long_title = "T" * 80
+    long_user = "u" * 20
+    _seed(tclient, [_fact("movie", long_title, ExternalIds(tmdb=777), NOW)])
+    _account(tclient, long_user)
+    page = tclient.get("/trakt/titles?q=" + "T" * 10).text
+    assert long_title in page
+    row = page[page.index('<li id="row-'):]
+    assert re.search(r'<div class="min-w-0">\s*<h2', row)
+    assert re.search(r'class="[^"]*\btruncate\b[^"]*">' + long_user, row)
+
+
+def test_titles_filters_inline_desktop_and_summary_badge(tclient: TestClient) -> None:
+    _seed(tclient)
+    _account(tclient, "carol")
+    page = tclient.get("/trakt/titles").text
+    form = page[page.index('class="search-row'):]
+    form = form[: form.index("</form>")]
+    assert 'name="q"' in form and '<details class="disclosure filters' in form
+    assert 'class="filter-badge"' not in page
+    active = tclient.get("/trakt/titles?type=movie&filter=unassigned").text
+    assert re.search(r'class="filter-badge">2<', active)
 
 
 def test_rule_rejects_unknown_account_kind_or_title(tclient: TestClient) -> None:
     _seed(tclient)
     carol = _account(tclient, "carol")
-    base = {"account_id": str(carol), "kind": "movie", "title_id": "movie|tmdb:603"}
+    base = {"account_id": str(carol), "kind": "movie", "title_id": "movie|tmdb:603", "state": "send"}
     assert tclient.post("/trakt/rules", data={**base, "account_id": "999"}).status_code == 404
     assert tclient.post("/trakt/rules", data={**base, "title_id": "movie|tmdb:1"}).status_code == 404
     assert tclient.post("/trakt/rules", data={**base, "kind": "show"}).status_code == 404
@@ -219,14 +276,14 @@ def test_rule_written_for_all_tokens_of_title(tclient: TestClient) -> None:
     assert _titles(page) == ["The Matrix"]  # one row for the merged title
     title_id = re.search(r'name="title_id" value="([^"]+)"', page).group(1)
     tclient.post("/trakt/rules", data={"account_id": carol, "kind": "movie",
-                                       "title_id": title_id}, headers=HX)
+                                       "title_id": title_id, "state": "send"}, headers=HX)
     both = {("movie", "movie|tmdb:603"): True, ("movie", "movie|imdb:tt0133093"): True}
     assert state.trakt_store.rules(carol) == both
-    # conflicting tokens read as block (block wins), and the next tap clears every token
+    # conflicting tokens read as block (block wins), and choosing default clears every token
     state.trakt_store.set_rule(carol, "movie", frozenset({"movie|imdb:tt0133093"}), False)
-    assert 'data-state="block"' in tclient.get("/trakt/titles").text
+    assert _pressed(tclient.get("/trakt/titles").text) == ["block"]
     tclient.post("/trakt/rules", data={"account_id": carol, "kind": "movie",
-                                       "title_id": title_id}, headers=HX)
+                                       "title_id": title_id, "state": "default"}, headers=HX)
     assert state.trakt_store.rules(carol) == {}
 
 
@@ -294,7 +351,7 @@ def test_rule_on_hidden_title_still_resolves(tclient: TestClient) -> None:
     zodiac = next(t for t in listed(_request(tclient)) if t.title == "Zodiac")
     resp = tclient.post(
         "/trakt/rules",
-        data={"account_id": carol, "kind": "movie", "title_id": zodiac.title_id},
+        data={"account_id": carol, "kind": "movie", "title_id": zodiac.title_id, "state": "send"},
         follow_redirects=False,
     )
     assert resp.status_code == 303

@@ -48,8 +48,8 @@ TITLES_URL = "/trakt/titles"
 KEY_SEP = "\x1f"
 RUN_LIMIT = 10
 BACKLOG_MAX_AGE = timedelta(hours=1)
-# default -> send -> block -> default; None deletes the rule.
-NEXT_RULE: dict[str, bool | None] = {"default": True, "send": False, "block": None}
+# The rule control's state -> the stored rule; None deletes it.
+RULE_VALUE: dict[str, bool | None] = {"send": True, "block": False, "default": None}
 
 
 @dataclass
@@ -386,17 +386,19 @@ def set_rule(
     kind: Annotated[str, Form()] = "",
     title_id: Annotated[str, Form()] = "",
     next_url: Annotated[str, Form(alias="next")] = "",
+    state: Annotated[str, Form()] = "",
 ) -> Response:
-    """Cycle one account's rule on one title; every token of the title gets the rule."""
+    """Set one account's rule on one title; every token of the title gets the rule."""
     _require_trakt(request)
+    if state not in RULE_VALUE:
+        raise HTTPException(status_code=400)
     account = _account_or_404(request, account_id)
     titles = _titles(request)
     tokens = tokens_of(titles, kind, title_id)
     if tokens is None:
         raise HTTPException(status_code=404)
     store = request.app.state.trakt_store
-    current = rule_state(kind, tokens, store.rules(account.id))
-    store.set_rule(account.id, kind, tokens, NEXT_RULE[current])
+    store.set_rule(account.id, kind, tokens, RULE_VALUE[state])
     if not is_htmx(request):
         back = next_url if next_url == TITLES_URL or next_url.startswith(TITLES_URL + "?") else TITLES_URL
         return RedirectResponse(back, status_code=303)
