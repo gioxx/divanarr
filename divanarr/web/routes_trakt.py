@@ -69,8 +69,11 @@ class _Recent:
     when: datetime | None
     poster: str | None
     sources: set[str]
-    # (kind, ids, season, episode) of every watch merged into the row, as the planner sees it.
-    watches: list[tuple[MediaKind, ExternalIds, int | None, int | None]] = field(
+    # (kind, ids, season, episode, date) of every watch merged into the row, as the planner
+    # sees it: a play's date is its stop time.
+    watches: list[
+        tuple[MediaKind, ExternalIds, int | None, int | None, datetime | None]
+    ] = field(
         default_factory=list
     )
     sent_to: list[str] = field(default_factory=list)
@@ -139,7 +142,7 @@ def _recent_watches(request: Request) -> list[_Recent]:
     rows: dict[tuple, _Recent] = {}
 
     def add(account_id, kind, title, show_title, year, season, episode, when, poster,
-            ids) -> None:
+            ids, planned) -> None:
         name = owner.get(account_id)
         if name is None:
             return
@@ -151,25 +154,31 @@ def _recent_watches(request: Request) -> list[_Recent]:
                 shown, year if kind == "movie" else None, season, episode, name, None, None, set()
             )
         row.sources.add(account_sources[account_id])
-        row.watches.append((kind, ids, season, episode))
+        row.watches.append((kind, ids, season, episode, planned))
         if when is not None and (row.when is None or when > row.when):
             row.when = when
         row.poster = row.poster or poster
 
     for f in facts:
         add(f.account_id, f.kind, f.title, f.show_title, f.year, f.season, f.episode,
-            f.watched_at, f.poster, f.ids)
+            f.watched_at, f.poster, f.ids, f.watched_at)
     for p in plays:
         if p.watched:
             add(TRACEARR_PREFIX + p.tracearr_user_id, p.kind, p.title, p.show_title, p.year,
-                p.season, p.episode, p.stopped_at or p.started_at, None, p.ids)
+                p.season, p.episode, p.stopped_at or p.started_at, None, p.ids, p.stopped_at)
     ordered = sorted(rows.values(), key=lambda r: r.when or _EPOCH, reverse=True)[:RECENT_LIMIT]
     accounts = [a for a in state.trakt_store.list_accounts() if a.enabled]
     rules = {a.id: state.trakt_store.rules(a.id) for a in accounts}
     targets = SendTargets(facts, plays, account_sources)
+    window = timedelta(hours=state.settings.mirror_window_hours)
+    now = datetime.now(UTC)
+    for a in accounts:
+        # One auto plan per account and request: a rewatch of a title held at the
+        # baseline is tagged when the sync sends it, or has sent it.
+        targets.follow(a, rules[a.id], state.trakt_store.sent_for(a.id), window, now)
     for row in ordered:
-        # The planner's own grouping, rule tokens and first-send date decide, so the tags
-        # say what the sync does. A merged row is tagged if any of its watches is sent.
+        # The planner's own grouping, rule tokens, first-send date and rewatch sends decide,
+        # so the tags say what the sync does. A merged row is tagged if any watch is sent.
         row.sent_to = [
             a.username
             for a in accounts

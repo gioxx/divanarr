@@ -788,3 +788,53 @@ def test_send_targets_skip_disabled_accounts() -> None:
     assert not planner.SendTargets(facts, [], SOURCES).receives(
         acct, {}, "movie", ExternalIds(tmdb=1), None, None
     )
+
+
+def _follow(plays, rules, sent, acct=None):
+    acct = acct or account()
+    targets = planner.SendTargets([], plays, SOURCES)
+    targets.follow(acct, rules, sent, WINDOW, NOW)
+    return lambda when: targets.receives(
+        acct, rules, "movie", ExternalIds(tmdb=1), None, None, when
+    )
+
+
+def test_send_targets_follow_the_rewatch_of_a_held_title() -> None:
+    """A title held at the baseline is rewatched: the tag is on the watch the plan sends."""
+    old, again = BASELINE - timedelta(days=10), NOW - timedelta(hours=1)
+    plays = [play("p1", stopped=old), play("p2", stopped=again)]
+    held = ledger(5, {"tracearr": 1, "_view": "tracearr"}, NOW - timedelta(days=3),
+                  origin="baseline", watched_at=old)
+    result = plan_account(account(), [], plays, SOURCES, {}, [held], WINDOW, NOW, "auto")
+    assert [(c.ledger_id, c.watched_at) for c in result.send] == [(5, again)]
+    says = _follow(plays, {}, [held])
+    assert (says(again), says(old)) == (True, False)
+    # Without the ledger only the first send is known, and it is held.
+    first_only = planner.SendTargets([], plays, SOURCES)
+    assert not first_only.receives(account(), {}, "movie", ExternalIds(tmdb=1), None, None, again)
+
+    # Once sent, the plan sends nothing more and the ledger's sync row keeps the tag.
+    held_after = ledger(5, {"tracearr": 2, "_view": "tracearr"}, NOW - timedelta(days=3),
+                        origin="baseline", watched_at=old)
+    sent_row = ledger(6, {"tracearr": 2, "_view": "tracearr"}, NOW, watched_at=again)
+    after = plan_account(account(), [], plays, SOURCES, {}, [held_after, sent_row], WINDOW,
+                         NOW, "auto")
+    assert after.send == []
+    says = _follow(plays, {}, [held_after, sent_row])
+    assert (says(again), says(old)) == (True, False)
+
+    # A rule that blocks the title wins over both.
+    block = {("movie", "movie|tmdb:1"): False}
+    assert plan_account(account(), [], plays, SOURCES, block, [held], WINDOW, NOW, "auto").send == []
+    assert not _follow(plays, block, [held])(again)
+    assert not _follow(plays, block, [held_after, sent_row])(again)
+
+
+def test_send_targets_skip_a_mirror_the_plan_absorbs() -> None:
+    """A rewatch inside the mirror window of the view already counted is not sent, nor tagged."""
+    old, again = BASELINE - timedelta(days=10), NOW - timedelta(hours=1)
+    plays = [play("p1", stopped=old), play("p2", stopped=again)]
+    fresh = ledger(5, {"plex": 1, "_view": "plex"}, NOW - timedelta(hours=2),
+                   origin="baseline", watched_at=old)
+    assert plan_account(account(), [], plays, SOURCES, {}, [fresh], WINDOW, NOW, "auto").send == []
+    assert not _follow(plays, {}, [fresh])(again)

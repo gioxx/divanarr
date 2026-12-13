@@ -1,4 +1,5 @@
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -467,4 +468,31 @@ def test_recent_watch_on_the_baseline_counts_as_sent(tclient: TestClient) -> Non
     _seed_facts(tclient, [_fact("movie", "Heat", ExternalIds(tmdb=949), when)])
     tclient.app.state.trakt_store.add_account("carol", TOKENS, baseline_at=when)
     body = tclient.get("/trakt").text
+    assert re.findall(r'data-trakt-account="([^"]+)"', _recent_item(body, "Heat")) == ["carol"]
+
+
+def test_recent_rewatch_of_a_title_held_at_the_baseline_is_tagged(tclient: TestClient) -> None:
+    from divanarr.trakt.store import SentEntry
+
+    old, again = NOW - timedelta(days=20), NOW - timedelta(hours=2)
+    state = tclient.app.state
+    state.repo.upsert_accounts(
+        [SourceAccount("jf-alice", "jellyfin", "alice", "jellyfin", True),
+         SourceAccount("px-alice", "plex", "alice", "plex", True)],
+        seen_at=NOW,
+    )
+    heat = _fact("movie", "Heat", ExternalIds(tmdb=949), old)
+    state.repo.replace_facts("px-alice", [replace(heat, account_id="px-alice")])
+    state.repo.replace_facts("jf-alice", [replace(heat, watched_at=again)])
+    state.people.sync_new_accounts()
+    store = state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW - timedelta(days=5))
+    # The first sync held the Plex watch, from before the baseline, as a baseline row.
+    store.record_sent(acc, [SentEntry(
+        id=None, kind="movie", tokens=frozenset({"movie|tmdb:949"}), season=None, episode=None,
+        watched_at=old, counts={"plex": 1, "_view": "plex"}, origin="baseline",
+        sent_at=NOW - timedelta(days=3),
+    )])
+    body = tclient.get("/trakt").text
+    # The Jellyfin rewatch is what the next sync sends.
     assert re.findall(r'data-trakt-account="([^"]+)"', _recent_item(body, "Heat")) == ["carol"]

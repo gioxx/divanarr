@@ -384,16 +384,45 @@ def _group(observations: list[_Obs]) -> _Grouping:
     return grouping
 
 
-class SendTargets:
-    """What a first send of each watch would be, by the planner's own grouping.
+@dataclass(frozen=True)
+class _Followed:
+    """An account's ledger and the (group, date) pairs its auto plan sends now."""
 
-    For the UI: which accounts a watch goes to, without running a whole plan.
+    ledger: dict[_LedgerKey, list[SentEntry]]
+    sends: frozenset[tuple[tuple[str, str], datetime]]
+
+
+class SendTargets:
+    """Which accounts each watch goes to, by the planner's own grouping.
+
+    For the UI. Without `follow`, only a first send is known: a title held at the
+    baseline never shows as sent. `follow` adds the account's ledger and auto plan,
+    so a rewatch the planner sends (or has sent) shows too.
     """
 
     def __init__(
         self, facts: list[WatchFact], plays: list[Play], account_sources: dict[str, str]
     ) -> None:
+        self._data = (facts, plays, account_sources)
         self._grouping = _group(_observations(facts, plays, account_sources))
+        self._followed: dict[int, _Followed] = {}
+
+    def follow(
+        self,
+        account: TraktAccount,
+        rules: dict[tuple[str, str], bool],
+        sent: list[SentEntry],
+        mirror_window: timedelta,
+        now: datetime,
+    ) -> None:
+        """Plan the account as the next auto sync would, once, for `receives`."""
+        plan = plan_account(account, *self._data, rules, sent, mirror_window, now, "auto")
+        sends = frozenset(
+            (gkey, c.watched_at)
+            for c in plan.send
+            if (gkey := self._grouping.key(c.kind, c.ids, c.season, c.episode)) is not None
+        )
+        self._followed[account.id] = _Followed(_ledger_index(sent), sends)
 
     def receives(
         self,
@@ -403,23 +432,34 @@ class SendTargets:
         ids: ExternalIds,
         season: int | None,
         episode: int | None,
+        when: datetime | None = None,
     ) -> bool:
-        """Whether a first send of the watch reaches the account.
+        """Whether the watch reaches the account.
 
         False when the planner never plans it (no resolvable id, an episode without its
-        number), when its first-send date is missing or before the baseline (held), or when
-        the rule, else the account default, blocks it.
+        number), or when the rule, else the account default, blocks it. Otherwise true
+        when the title's first send is dated on or after the baseline. For a followed
+        account it is also true when the watch, dated `when`, is a send of the account's
+        current auto plan or a send its ledger records (a rewatch of a held title).
         """
         if not account.enabled:
             return False
         gkey = self._grouping.key(kind, ids, season, episode)
         if gkey is None:
             return False
-        group = self._grouping.groups[gkey]
-        when, _family = _first_send_date(group, _family_counts(group))
-        if when is None or when < account.baseline_at:
+        if not send_allowed(kind, self._grouping.rule_tokens(gkey), rules, account.defaults):
             return False
-        return send_allowed(kind, self._grouping.rule_tokens(gkey), rules, account.defaults)
+        group = self._grouping.groups[gkey]
+        first, _family = _first_send_date(group, _family_counts(group))
+        if first is not None and first >= account.baseline_at:
+            return True
+        followed = self._followed.get(account.id)
+        if followed is None or when is None:
+            return False
+        if (gkey, when) in followed.sends:
+            return True
+        entries = _matches(followed.ledger, kind, self._grouping.tokens(gkey), season, episode)
+        return any(e.origin != "baseline" and e.watched_at == when for e in entries)
 
 
 def plan_account(
