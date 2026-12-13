@@ -1,7 +1,7 @@
 [project]
 name = "divanarr"
 version = "0.1.0"
-description = "Show what household members watched across Jellyfin, Plex and Tracearr"
+description = "What your household watched on Jellyfin, Plex and Tracearr, in one place, scrobbled to Trakt"
 license = { text = "AGPL-3.0-only" }
 requires-python = ">=3.12"
 

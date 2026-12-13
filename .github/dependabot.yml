@@ -1,10 +1,19 @@
 version: 2
 updates:
+  # Python runtime and dev dependencies (requirements.txt, requirements-dev.txt).
+  # Minor and patch bumps arrive as one grouped PR; majors stay separate.
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
     open-pull-requests-limit: 5
+    rebase-strategy: "auto"
+    groups:
+      python-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
     labels:
       - "dependencies"
       - "python"
@@ -12,10 +21,19 @@ updates:
       prefix: "deps"
       include: "scope"
 
+  # Node is build-time only (Tailwind CSS); htmx is vendored and updated by hand.
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    rebase-strategy: "auto"
+    groups:
+      npm-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
     labels:
       - "dependencies"
       - "javascript"
@@ -23,10 +41,14 @@ updates:
       prefix: "deps"
       include: "scope"
 
+  # Base images in the Dockerfile (python, node).
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    rebase-strategy: "auto"
     labels:
       - "dependencies"
       - "docker"
@@ -34,10 +56,18 @@ updates:
       prefix: "deps"
       include: "scope"
 
+  # Actions used by the workflows, grouped into one PR.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    rebase-strategy: "auto"
+    groups:
+      actions:
+        patterns:
+          - "*"
     labels:
       - "dependencies"
       - "github-actions"
