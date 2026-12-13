@@ -168,7 +168,9 @@ async def test_sends_and_records_ledger(repo, store, syncer):
     run = store.last_runs(acc)[0]
     assert run["ok"] is True and run["error"] is None
     assert (run["sent_movies"], run["sent_episodes"]) == (2, 1)
-    assert json.loads(run["skipped"]) == [["Movie 9", "before_baseline"]]
+    assert json.loads(run["skipped"]) == {
+        "total": 1, "by_reason": {"before_baseline": 1}, "items": [["Movie 9", "before_baseline"]],
+    }
 
 
 async def test_failed_post_leaves_ledger_untouched(repo, store, syncer, caplog):
@@ -509,7 +511,7 @@ async def test_not_found_counted_as_sent_and_listed(repo, store, syncer, clock):
     assert (result.sent_movies, result.sent_episodes) == (2, 1)
     assert sorted(result.skipped) == [("Lost Film", "not_found"), ("Show S01E01", "not_found")]
     assert [r["origin"] for r in ledger_rows(repo, acc)] == ["sync", "sync", "sync"]
-    stored = json.loads(store.last_runs(acc)[1]["skipped"])
+    stored = json.loads(store.last_runs(acc)[1]["skipped"])["items"]
     assert sorted(map(tuple, stored)) == [("Lost Film", "not_found"), ("Show S01E01", "not_found")]
 
 
@@ -524,7 +526,8 @@ async def test_skipped_stored_capped_at_50(repo, store, syncer):
         results = await syncer.run()
 
     assert len(results[acc].skipped) == 60
-    assert len(json.loads(store.last_runs(acc)[0]["skipped"])) == 50
+    stored = json.loads(store.last_runs(acc)[0]["skipped"])
+    assert stored["total"] == 60 and len(stored["items"]) == 50
     assert len(ledger_rows(repo, acc)) == 60
 
 
@@ -790,3 +793,14 @@ async def test_planning_runs_off_the_event_loop(repo, store, syncer, monkeypatch
 
     assert len(threads) == 4  # source data and a plan, for the run and for the preview
     assert threading.main_thread().name not in threads
+
+
+def test_finish_stores_the_real_total_and_reasons_beyond_the_cap(store, syncer):
+    acc = store.add_account("ta", tokens("a"), BASELINE)
+    skipped = [(f"R{n}", "rule") for n in range(60)] + [("X", "no_ids"), ("Y", "not_found")]
+    syncer._finish(acc, [], skipped, None)
+    stored = json.loads(store.last_runs(acc)[0]["skipped"])
+    assert stored["total"] == 62
+    assert stored["by_reason"] == {"rule": 60, "no_ids": 1, "not_found": 1}
+    assert len(stored["items"]) == 50
+    assert stored["items"][0] == ["R0", "rule"]

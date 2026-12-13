@@ -55,6 +55,39 @@ logger = logging.getLogger("divanarr.trakt.sync")
 CHUNK_SIZE = 100
 MAX_STORED_SKIPPED = 50
 NOT_FOUND = "not_found"
+
+
+def encode_skipped(skipped: list[tuple[str, str]]) -> str:
+    """The stored form of a run's skips: the real total, a count per reason, and the first few."""
+    by_reason: dict[str, int] = {}
+    for _, reason in skipped:
+        by_reason[reason] = by_reason.get(reason, 0) + 1
+    return json.dumps({
+        "total": len(skipped),
+        "by_reason": by_reason,
+        "items": [list(pair) for pair in skipped[:MAX_STORED_SKIPPED]],
+    })
+
+
+def decode_skipped(raw: str | None) -> tuple[int, dict[str, int], list[list[str]]]:
+    """(total, count per reason, stored items); also reads the old form, a plain list of pairs."""
+    try:
+        data = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return 0, {}, []
+    if isinstance(data, dict):
+        items = [p for p in data.get("items") or [] if isinstance(p, list) and len(p) == 2]
+        by_reason = {str(k): int(v) for k, v in (data.get("by_reason") or {}).items()
+                     if isinstance(v, int)}
+        total = data.get("total")
+        return (total if isinstance(total, int) else sum(by_reason.values())), by_reason, items
+    if not isinstance(data, list):
+        return 0, {}, []
+    items = [p for p in data if isinstance(p, list) and len(p) == 2]
+    by_reason = {}
+    for _, reason in items:
+        by_reason[str(reason)] = by_reason.get(str(reason), 0) + 1
+    return len(items), by_reason, items
 INTERNAL_ERROR = "internal:None"
 
 
@@ -503,7 +536,7 @@ class TraktSyncer:
             error is None,
             sent_movies,
             sent_episodes,
-            json.dumps(skipped[:MAX_STORED_SKIPPED]),
+            encode_skipped(skipped),
             error,
         )
         return AccountResult(error is None, sent_movies, sent_episodes, skipped, error)

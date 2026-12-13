@@ -367,3 +367,40 @@ def test_backlog_page_reply_is_built_off_the_event_loop(
     resp = tclient.post(f"/trakt/{acc}/backlog/preview")  # no htmx: the whole page
     assert resp.status_code == 200
     assert threads and loop_thread[0] not in threads
+
+
+def _card(client: TestClient, acc: int) -> str:
+    body = client.get("/trakt").text
+    start = body.index("carol")
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body[start:start + 3000]))
+
+
+def test_card_shows_the_real_total_with_a_breakdown(tclient: TestClient) -> None:
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)
+    items = [[f"T{n}", "rule"] for n in range(50)]
+    stored = {"total": 1312, "by_reason": {"rule": 1280, "before_baseline": 25, "no_ids": 7},
+              "items": items}
+    store.record_run(acc, True, 1, 1, json.dumps(stored), None)
+    card = _card(tclient, acc)
+    assert "1,312 skipped (1,280 by rule, 25 before connecting, 7 without IDs)" in card
+    page = tclient.get(f"/trakt/{acc}").text
+    assert "T49" in page and "T50" not in page
+    assert "1,262 more" in page  # 1312 stored total minus the 50 listed
+
+
+def test_card_still_reads_the_old_list_format(tclient: TestClient) -> None:
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)
+    old = [["A", "rule"], ["B", "rule"], ["C", "not_found"]]
+    store.record_run(acc, True, 0, 0, json.dumps(old), None)
+    assert "3 skipped (2 by rule, 1 not found on Trakt)" in _card(tclient, acc)
+    page = tclient.get(f"/trakt/{acc}").text
+    assert "more" not in re.sub(r"<[^>]+>", " ", page).split("Blocked by a rule")[-1]
+
+
+def test_card_without_skips_shows_no_skipped_text(tclient: TestClient) -> None:
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)
+    store.record_run(acc, True, 1, 0, json.dumps({"total": 0, "by_reason": {}, "items": []}), None)
+    assert "skipped" not in _card(tclient, acc)

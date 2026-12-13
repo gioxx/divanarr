@@ -22,7 +22,8 @@
   <p class="mt-1 text-sm">
     {{ t('trakt.run.movies_one' if a.last.sent_movies == 1 else 'trakt.run.movies_other', n=a.last.sent_movies) }}
     · {{ t('trakt.run.episodes_one' if a.last.sent_episodes == 1 else 'trakt.run.episodes_other', n=a.last.sent_episodes) }}
-    {%- if a.skipped %} · {{ t('trakt.run.skipped', n=a.skipped) }}{% endif %}
+    {%- if a.skipped %} · {{ t('trakt.run.skipped', n=fnum(a.skipped)) }}
+    {%- if a.skipped_reasons %} ({% for reason, n in a.skipped_reasons %}{{ t('trakt.run.skipped_reason.' ~ reason, n=fnum(n)) }}{{ ", " if not loop.last }}{% endfor %}){% endif %}{% endif %}
   </p>
   {%- else %}
   <p class="mt-1 flex items-start gap-1.5 break-words text-sm font-semibold text-danger">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}<span>{{ t('trakt.run.error', error=a.last.error) }}</span></p>

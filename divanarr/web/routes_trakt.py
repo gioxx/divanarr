@@ -19,7 +19,7 @@ from divanarr.db import parse_utc, utc_iso
 from divanarr.trakt.client import TraktError, Tokens
 from divanarr.trakt.planner import TRACEARR_PREFIX, display_name
 from divanarr.trakt.store import TraktAccount
-from divanarr.trakt.sync import backlog_key, source_data
+from divanarr.trakt.sync import backlog_key, decode_skipped, source_data
 from divanarr.trakt.titles import (
     RuleTitle,
     filter_in_library,
@@ -91,12 +91,9 @@ def _done(request: Request) -> Response:
 def _account_view(request: Request, account: TraktAccount) -> dict[str, Any]:
     runs = request.app.state.trakt_store.last_runs(account.id, 1)
     last = runs[0] if runs else None
-    skipped = 0
+    skipped, by_reason = 0, {}
     if last is not None:
-        try:
-            skipped = len(json.loads(last["skipped"] or "[]"))
-        except (TypeError, ValueError):
-            skipped = 0
+        skipped, by_reason, _ = decode_skipped(last["skipped"])
     return {
         "id": account.id,
         "username": account.username,
@@ -105,6 +102,7 @@ def _account_view(request: Request, account: TraktAccount) -> dict[str, Any]:
         "last": last,
         "last_at": parse_utc(last["started_at"]) if last else None,
         "skipped": skipped,
+        "skipped_reasons": sorted(by_reason.items(), key=lambda kv: (-kv[1], kv[0])),
     }
 
 
@@ -447,15 +445,12 @@ def _backlog_view(
 
 
 def _run_view(run: dict[str, Any]) -> dict[str, Any]:
-    try:
-        pairs = json.loads(run["skipped"] or "[]")
-    except (TypeError, ValueError):
-        pairs = []
+    total, _, pairs = decode_skipped(run["skipped"])
     groups: dict[str, list[str]] = {}
-    for pair in pairs:
-        if isinstance(pair, list) and len(pair) == 2:
-            groups.setdefault(str(pair[1]), []).append(str(pair[0]))
-    return {**run, "when": parse_utc(run["started_at"]), "groups": groups}
+    for name, reason in pairs:
+        groups.setdefault(str(reason), []).append(str(name))
+    return {**run, "when": parse_utc(run["started_at"]), "groups": groups,
+            "skipped_more": max(0, total - len(pairs))}
 
 
 def _account_page(
