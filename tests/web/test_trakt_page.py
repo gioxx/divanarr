@@ -352,7 +352,7 @@ def test_account_card_has_settings_button_next_to_sync_and_delete(tclient: TestC
     account_id = _account(tclient)
     body = tclient.get("/trakt").text
     card = body[body.index(f'action="/trakt/{account_id}/sync"') - 600:body.index(f'action="/trakt/{account_id}/delete"')]
-    assert f'href="/trakt/{account_id}" class="btn-secondary' in card
+    assert f'href="/trakt/{account_id}" class="card-action"' in card
     assert "Settings" in card or "Impostazioni" in card
 
 
@@ -362,3 +362,14 @@ def test_account_card_action_styles_exist() -> None:
 
     css = (Path(__file__).resolve().parents[2] / "divanarr" / "web" / "static" / "css" / "input.css").read_text()
     assert ".card-actions {" in css and ".card-action {" in css
+
+
+
+def test_account_card_actions_are_icons_with_hidden_labels_in_header(tclient: TestClient) -> None:
+    account_id = _account(tclient)
+    body = tclient.get("/trakt").text
+    header = body[body.index(f'href="/trakt/{account_id}"'):body.index(f'action="/trakt/{account_id}/enabled"')]
+    assert header.count('class="card-action-label"') == 3
+    for path in (f'href="/trakt/{account_id}" class="card-action"', f'action="/trakt/{account_id}/sync"',
+                 f'action="/trakt/{account_id}/delete"'):
+        assert path in header

@@ -124,12 +124,28 @@
     @apply rotate-180;
   }
 
-  /* Account card actions: always three equal columns, icon over label, so the row never wraps. */
+  /* Account card actions: icon buttons in the card header; the label slides out on hover or keyboard focus. */
   .card-actions {
-    @apply mt-3 grid grid-cols-3 gap-2;
+    @apply flex shrink-0 items-center gap-1.5;
   }
   .card-action {
-    @apply w-full flex-col gap-1 px-1 py-2 text-center text-xs leading-tight sm:text-sm;
+    @apply inline-flex h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface px-3 text-sm font-semibold text-text transition-colors hover:bg-surface-2;
+  }
+  .card-action-label {
+    @apply max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-200;
+  }
+  .card-action:focus-visible .card-action-label {
+    @apply ml-2 max-w-[10rem] opacity-100;
+  }
+  @media (hover: hover) {
+    .card-action:hover .card-action-label {
+      @apply ml-2 max-w-[10rem] opacity-100;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .card-action-label {
+      @apply transition-none;
+    }
   }
 
   .side-item {

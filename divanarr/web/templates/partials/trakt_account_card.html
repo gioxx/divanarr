@@ -4,6 +4,15 @@
   <div class="flex items-center gap-2">
     <a href="/trakt/{{ a.id }}" class="min-h-11 min-w-0 flex-1 content-center truncate text-lg font-semibold tracking-tight"
        aria-label="{{ t('trakt.account.link', user=a.username) }}">{{ a.username }}</a>
+    <div class="card-actions">
+      <a href="/trakt/{{ a.id }}" class="card-action" aria-label="{{ t('trakt.account.settings_for', user=a.username) }}" title="{{ t('trakt.account.settings') }}">{{ icon("settings", "h-[18px] w-[18px] shrink-0") }}<span class="card-action-label">{{ t('trakt.account.settings') }}</span></a>
+      <form method="post" action="/trakt/{{ a.id }}/sync" class="contents">
+        <button type="submit" class="card-action" aria-label="{{ t('trakt.sync.now_for', user=a.username) }}" title="{{ t('trakt.sync.now') }}">{{ icon("refresh", "h-[18px] w-[18px] shrink-0") }}<span class="card-action-label">{{ t('trakt.sync.now') }}</span></button>
+      </form>
+      <form method="post" action="/trakt/{{ a.id }}/delete" class="contents" data-confirm="{{ t('trakt.delete.confirm', user=a.username) }}">
+        <button type="submit" class="card-action text-danger" aria-label="{{ t('trakt.delete.label', user=a.username) }}" title="{{ t('trakt.delete.button') }}">{{ icon("trash", "h-[18px] w-[18px] shrink-0") }}<span class="card-action-label">{{ t('trakt.delete.button') }}</span></button>
+      </form>
+    </div>
     <form method="post" action="/trakt/{{ a.id }}/enabled" class="contents">
       <input type="hidden" name="enabled" value="{{ '0' if a.enabled else '1' }}">
       <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if a.enabled else 'false' }}"
@@ -35,13 +44,4 @@
   {%- if a.backlog_pending %}
   <p class="mt-1 text-sm text-muted">{{ t('trakt.backlog.pending') }}</p>
   {%- endif %}
-  <div class="card-actions">
-    <a href="/trakt/{{ a.id }}" class="btn-secondary card-action" aria-label="{{ t('trakt.account.settings_for', user=a.username) }}">{{ icon("settings", "h-4 w-4 shrink-0") }}<span>{{ t('trakt.account.settings') }}</span></a>
-    <form method="post" action="/trakt/{{ a.id }}/sync" class="flex">
-      <button type="submit" class="btn-secondary card-action" aria-label="{{ t('trakt.sync.now_for', user=a.username) }}">{{ icon("refresh", "h-4 w-4 shrink-0") }}<span>{{ t('trakt.sync.now') }}</span></button>
-    </form>
-    <form method="post" action="/trakt/{{ a.id }}/delete" class="flex" data-confirm="{{ t('trakt.delete.confirm', user=a.username) }}">
-      <button type="submit" class="btn-secondary card-action text-danger" aria-label="{{ t('trakt.delete.label', user=a.username) }}">{{ icon("trash", "h-4 w-4 shrink-0") }}<span>{{ t('trakt.delete.button') }}</span></button>
-    </form>
-  </div>
 </li>
