@@ -1,7 +1,41 @@
-{#- One title and its per-account rule control. Context: r (a row view), next_url.
+{#- One title and its per-account rule control. Context: r (a row view), next_url, layout.
+    layout "table" renders a <tr> for the md+ table, anything else the <li> card for phones.
     Each control shows the effective state (the explicit rule, else the account default).
-    A tap on a segment posts the account, the title and the chosen state; the response swaps this <li> only. -#}
+    A tap posts the account, the title, the state and the layout; the response swaps this element only. -#}
 {%- from "partials/poster_card.html" import poster_src with context -%}
+{%- macro control(r, c, target, compact) %}
+<form method="post" action="/trakt/rules" hx-post="/trakt/rules" hx-target="closest {{ target }}" hx-swap="outerHTML" class="rule-control">
+  <input type="hidden" name="account_id" value="{{ c.account_id }}">
+  <input type="hidden" name="kind" value="{{ r.kind }}">
+  <input type="hidden" name="title_id" value="{{ r.title_id }}">
+  <input type="hidden" name="next" value="{{ next_url }}">
+  <input type="hidden" name="layout" value="{{ 'table' if compact else 'cards' }}">
+  {%- if not compact %}
+  <span class="block min-w-0 truncate font-mono text-xs text-muted">{{ c.username }}</span>
+  {%- endif %}
+  <div class="segmented" role="group" aria-label="{{ t('trakt.rule.group', username=c.username) }}">
+    {%- for s in ('send', 'block') %}
+    <button type="submit" name="state" value="{{ s }}" class="segment" data-state="{{ s }}" aria-pressed="{{ 'true' if c.sends == (s == 'send') else 'false' }}">{{ t('trakt.rule.seg.' ~ s) }}</button>
+    {%- endfor %}
+  </div>
+</form>
+{%- endmacro %}
+{%- if layout == "table" %}
+<tr id="trow-{{ r.dom_id }}">
+  <th scope="row">
+    <div class="flex min-w-0 items-center gap-3">
+      <span class="history-thumb"><img src="{{ poster_src(r.poster) }}" alt="" width="32" height="48" loading="lazy" decoding="async" class="h-full w-full object-cover"></span>
+      <span class="line-clamp-2 min-w-0 break-words font-semibold" data-row-title>{{ r.title }}</span>
+    </div>
+  </th>
+  <td class="meta">{{ t('trakt.kind.' ~ r.kind) }}</td>
+  <td class="meta num hidden lg:table-cell">{{ r.year or "–" }}</td>
+  <td class="meta hidden whitespace-nowrap lg:table-cell">{% if r.first_seen %}<time datetime="{{ r.first_seen.isoformat() }}" title="{{ fdate(r.first_seen) }}">{{ ago(r.first_seen) }}</time>{% else %}–{% endif %}</td>
+  {%- for c in r.chips %}
+  <td class="account-cell">{{ control(r, c, "tr", true) }}</td>
+  {%- endfor %}
+</tr>
+{%- else %}
 <li id="row-{{ r.dom_id }}" class="rule-row min-w-0">
   <span class="history-thumb"><img src="{{ poster_src(r.poster) }}" alt="" width="56" height="84" loading="lazy" decoding="async" class="h-full w-full object-cover"></span>
   <div class="min-w-0">
@@ -11,19 +45,9 @@
   {%- if r.chips %}
   <div class="rule-accounts">
     {%- for c in r.chips %}
-    <form method="post" action="/trakt/rules" hx-post="/trakt/rules" hx-target="closest li" hx-swap="outerHTML" class="rule-control">
-      <input type="hidden" name="account_id" value="{{ c.account_id }}">
-      <input type="hidden" name="kind" value="{{ r.kind }}">
-      <input type="hidden" name="title_id" value="{{ r.title_id }}">
-      <input type="hidden" name="next" value="{{ next_url }}">
-      <span class="block min-w-0 truncate font-mono text-xs text-muted">{{ c.username }}</span>
-      <div class="segmented" role="group" aria-label="{{ t('trakt.rule.group', username=c.username) }}">
-        {%- for s in ('send', 'block') %}
-        <button type="submit" name="state" value="{{ s }}" class="segment" data-state="{{ s }}" aria-pressed="{{ 'true' if c.sends == (s == 'send') else 'false' }}">{{ t('trakt.rule.seg.' ~ s) }}</button>
-        {%- endfor %}
-      </div>
-    </form>
+    {{ control(r, c, "li", false) }}
     {%- endfor %}
   </div>
   {%- endif %}
 </li>
+{%- endif %}

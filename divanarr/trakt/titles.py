@@ -20,8 +20,6 @@ from divanarr.models import ExternalIds, Play, WatchFact
 from divanarr.trakt.planner import INITIAL_DEFAULTS, TRACEARR_PREFIX, Defaults, send_allowed
 from divanarr.web.text import fold
 
-NEW_WINDOW = timedelta(days=14)
-
 RuleKind = Literal["movie", "show"]
 RuleState = Literal["send", "block", "default"]
 Rules = dict[tuple[str, str], bool]
@@ -136,33 +134,33 @@ def receives(kind: str, tokens: frozenset[str], rules: Rules, defaults: Defaults
 effective = receives  # the Send/Block state a rule control shows
 
 
-def letter_of(title: str) -> str:
-    """A-Z by the first letter or digit of the folded title, "#" for digits and the rest."""
-    for ch in fold(title):
-        if ch.isalnum():
-            return ch.upper() if "a" <= ch <= "z" else "#"
-    return "#"
+SORTS = ("title", "kind", "year", "seen")  # plus "acc<id>" for each account
+ACCOUNT_SORT = "acc"
 
 
 def filter_titles(
     titles: list[RuleTitle],
     *,
-    kind: str,
-    mode: str,
-    account_id: int | None,
-    letter: str = "",
+    kind: str = "",
     q: str = "",
-    rules: dict[int, Rules],
+    year_from: int | None = None,
+    year_to: int | None = None,
+    seen_days: int | None = None,
+    account_states: Mapping[int, bool] | None = None,
+    unassigned: bool = False,
+    rules: Mapping[int, Rules],
     defaults: Mapping[int, Defaults],
     enabled: set[int],
     now: datetime,
 ) -> list[RuleTitle]:
-    """`kind` all|movie|show; `mode` all|unassigned|new; `rules`, `defaults` per account id.
+    """Every filter given, applied together; `rules` and `defaults` are per account id.
 
-    An account missing from `defaults` uses `INITIAL_DEFAULTS`.
-
+    kind: movie|show (anything else keeps both). q: folded substring of the title.
+    year_from/year_to: inclusive; a title without a year never matches a year bound.
+    seen_days: first seen within that many days of `now`.
+    account_states: account id -> True (the account receives it) or False (it does not).
     unassigned: no enabled account would receive the title.
-    new: first seen within `NEW_WINDOW` and no explicit rule on any account.
+    An account missing from `defaults` uses `INITIAL_DEFAULTS`.
     """
     def gets(account: int, t: RuleTitle) -> bool:
         return receives(
@@ -170,22 +168,57 @@ def filter_titles(
         )
 
     needle = fold(q.strip())
+    since = now - timedelta(days=seen_days) if seen_days is not None else None
+    states = dict(account_states or {})
     out: list[RuleTitle] = []
     for t in titles:
         if kind in ("movie", "show") and t.kind != kind:
             continue
-        if letter and letter_of(t.title) != letter:
-            continue
         if needle and needle not in fold(t.title):
             continue
-        if account_id is not None and not gets(account_id, t):
+        if year_from is not None and (t.year is None or t.year < year_from):
             continue
-        if mode == "unassigned" and any(gets(a, t) for a in enabled):
+        if year_to is not None and (t.year is None or t.year > year_to):
             continue
-        if mode == "new":
-            if t.first_seen is None or now - t.first_seen > NEW_WINDOW:
-                continue
-            if any(rule_state(t.kind, t.tokens, r) != "default" for r in rules.values()):
-                continue
+        if since is not None and (t.first_seen is None or t.first_seen < since):
+            continue
+        if any(gets(a, t) != want for a, want in states.items()):
+            continue
+        if unassigned and any(gets(a, t) for a in enabled):
+            continue
         out.append(t)
     return out
+
+
+def sort_titles(
+    titles: list[RuleTitle],
+    sort: str,
+    dir: str,
+    rules: Mapping[int, Rules],
+    defaults_by_account: Mapping[int, Defaults],
+) -> list[RuleTitle]:
+    """`titles` ordered by one column; ties always break on title then id, ascending.
+
+    sort: title|kind|year|seen|acc<id> (anything else sorts by title). dir: asc|desc.
+    A title without a year or a first-seen date goes last either way.
+    acc<id> sorts on the account's effective state, Send before Block when ascending.
+    """
+    rows = sorted(titles, key=sort_key)
+    reverse = dir == "desc"
+    if sort == "kind":
+        return sorted(rows, key=lambda t: t.kind, reverse=reverse)
+    if sort in ("year", "seen"):
+        value = (lambda t: t.year) if sort == "year" else (lambda t: t.first_seen)
+        known = [t for t in rows if value(t) is not None]
+        missing = [t for t in rows if value(t) is None]
+        return sorted(known, key=value, reverse=reverse) + missing  # type: ignore[arg-type, return-value]
+    if sort.startswith(ACCOUNT_SORT):
+        account = sort[len(ACCOUNT_SORT):]
+        if account.isascii() and account.isdecimal() and int(account) in defaults_by_account:
+            a = int(account)
+            got = {
+                id(t): receives(t.kind, t.tokens, rules.get(a, {}), defaults_by_account[a])
+                for t in rows
+            }
+            return sorted(rows, key=lambda t: not got[id(t)], reverse=reverse)
+    return sorted(rows, key=lambda t: fold(t.title), reverse=reverse)

@@ -57,6 +57,8 @@
   }
   sync();
   if (wide.addEventListener) wide.addEventListener("change", sync);
+  // htmx swaps in a new panel when a chip or a sort header reloads the page section.
+  document.addEventListener("htmx:load", sync);
 })();
 
 // Backlog preview: check all / uncheck all, and keep the send button's count and state in step.

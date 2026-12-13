@@ -7,30 +7,33 @@ import json
 import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Form, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from divanarr import i18n
 from divanarr.db import parse_utc, utc_iso
 from divanarr.trakt.client import TraktError, Tokens
 from divanarr.trakt.planner import TRACEARR_PREFIX, display_name
 from divanarr.trakt.store import TraktAccount
 from divanarr.trakt.sync import backlog_key, decode_skipped, source_data
 from divanarr.trakt.titles import (
+    ACCOUNT_SORT,
+    SORTS,
     RuleTitle,
     filter_in_library,
     filter_titles,
     list_titles,
     receives,
-    rule_state,
-    sort_key,
+    sort_titles,
     tokens_of,
 )
-from divanarr.web.deps import hide_missing, is_htmx, render
+from divanarr.web.deps import hide_missing, is_htmx, lang, render
 
 router = APIRouter(prefix="/trakt")
 logger = logging.getLogger("divanarr.web.trakt")
@@ -41,11 +44,14 @@ DEFAULT_EXPIRES = 600
 SLOW_DOWN_STEP = 5
 _EPOCH = datetime.min.replace(tzinfo=UTC)
 PAGE_SIZE = 50
-TYPES = ("all", "movie", "show")
-MODES = ("all", "unassigned", "new")
-LETTERS = [*"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "#"]
+TYPES = ("movie", "show")
+SEEN_DAYS = (7, 30, 90, 365)
+DIRS = ("asc", "desc")
+LAYOUTS = ("table", "cards")
+ACCOUNT_STATES = {"send": True, "block": False}
+MAX_PAGE = 10_000
+YEAR_DIGITS = 4
 TITLES_URL = "/trakt/titles"
-KEY_SEP = "\x1f"
 RUN_LIMIT = 10
 BACKLOG_MAX_AGE = timedelta(hours=1)
 # The rule control's state -> the stored rule; None deletes it.
@@ -64,9 +70,14 @@ class _Recent:
     sources: set[str]
 
 
+MAX_DIGITS = 19  # SQLite's largest integer has 19 digits; Python refuses past 4300
+
+
 def _int(value: str) -> int | None:
-    """An ASCII-decimal string as an int; anything else (other scripts, signs) is None."""
-    return int(value) if value.isascii() and value.isdecimal() else None
+    """An ASCII-decimal string as an int; anything else (other scripts, signs, too long) is None."""
+    if len(value) > MAX_DIGITS or not (value.isascii() and value.isdecimal()):
+        return None
+    return int(value)
 
 
 def _require_trakt(request: Request) -> None:
@@ -76,6 +87,8 @@ def _require_trakt(request: Request) -> None:
 
 
 def _account_or_404(request: Request, account_id: int) -> TraktAccount:
+    if not 0 < account_id < 2**63:  # SQLite cannot bind it, so no account has it
+        raise HTTPException(status_code=404)
     account = request.app.state.trakt_store.get_account(account_id)
     if account is None:
         raise HTTPException(status_code=404)
@@ -285,25 +298,22 @@ def _titles(request: Request) -> list[RuleTitle]:
 def _row_view(
     title: RuleTitle, accounts: list[TraktAccount], rules: dict[int, dict[tuple[str, str], bool]]
 ) -> dict[str, Any]:
-    chips = []
-    for a in accounts:
-        state = rule_state(title.kind, title.tokens, rules[a.id])
-        chips.append(
-            {
-                "account_id": a.id,
-                "username": a.username,
-                "state": state,
-                "sends": receives(title.kind, title.tokens, rules[a.id], a.defaults),
-            }
-        )
     return {
         "title_id": title.title_id,
         "dom_id": re.sub(r"\W", "-", f"{title.kind}-{title.title_id}"),
         "kind": title.kind,
         "title": title.title,
         "year": title.year,
+        "first_seen": title.first_seen,
         "poster": title.poster,
-        "chips": chips,
+        "chips": [
+            {
+                "account_id": a.id,
+                "username": a.username,
+                "sends": receives(title.kind, title.tokens, rules[a.id], a.defaults),
+            }
+            for a in accounts
+        ],
     }
 
 
@@ -311,71 +321,181 @@ def _all_rules(request: Request, accounts: list[TraktAccount]) -> dict[int, dict
     return {a.id: request.app.state.trakt_store.rules(a.id) for a in accounts}
 
 
+@dataclass
+class _TitlesQuery:
+    """The titles page's URL state, with every invalid value dropped."""
+
+    q: str = ""
+    kind: str = ""
+    year_from: int | None = None
+    year_to: int | None = None
+    seen_days: int | None = None
+    account_states: dict[int, bool] | None = None
+    unassigned: bool = False
+    sort: str = "title"
+    dir: str = "asc"
+    page: int = 1
+
+    def params(self, *, drop: str = "", page: bool = False) -> dict[str, str]:
+        """The canonical query parameters, without `drop`; `page` only when asked."""
+        out: dict[str, str] = {}
+        if self.q:
+            out["q"] = self.q
+        if self.kind:
+            out["type"] = self.kind
+        if self.year_from is not None:
+            out["year_from"] = str(self.year_from)
+        if self.year_to is not None:
+            out["year_to"] = str(self.year_to)
+        if self.seen_days is not None:
+            out["seen_days"] = str(self.seen_days)
+        for account_id, sends in (self.account_states or {}).items():
+            out[f"a{account_id}"] = "send" if sends else "block"
+        if self.unassigned:
+            out["unassigned"] = "1"
+        if self.sort != "title":
+            out["sort"] = self.sort
+        if self.dir != "asc":
+            out["dir"] = self.dir
+        if page and self.page > 1:
+            out["page"] = str(self.page)
+        out.pop(drop, None)
+        return out
+
+    def url(self, *, drop: str = "", page: bool = False, **extra: str) -> str:
+        query = urlencode({**self.params(drop=drop, page=page), **extra})
+        return TITLES_URL + (f"?{query}" if query else "")
+
+
+def _year(value: str) -> int | None:
+    number = _int(value) if len(value) <= YEAR_DIGITS else None
+    return number if number else None
+
+
+def _titles_query(request: Request, account_ids: list[int]) -> _TitlesQuery:
+    params = request.query_params
+    seen = _int(params.get("seen_days", ""))
+    states: dict[int, bool] = {}
+    for account_id in account_ids:
+        state = params.get(f"a{account_id}", "")
+        if state in ACCOUNT_STATES:
+            states[account_id] = ACCOUNT_STATES[state]
+    # The old deep link from an account page: the titles that account receives.
+    legacy = _int(params.get("account", ""))
+    if legacy in account_ids and legacy not in states:
+        states[legacy] = True
+    sort = params.get("sort", "")
+    sorts = {*SORTS, *(f"{ACCOUNT_SORT}{a}" for a in account_ids)}
+    page = _int(params.get("page", "")) or 1
+    return _TitlesQuery(
+        q=params.get("q", "").strip(),
+        kind=params.get("type", "") if params.get("type", "") in TYPES else "",
+        year_from=_year(params.get("year_from", "")),
+        year_to=_year(params.get("year_to", "")),
+        seen_days=seen if seen in SEEN_DAYS else None,
+        account_states=states,
+        unassigned=params.get("unassigned", "") == "1",
+        sort=sort if sort in sorts else "title",
+        dir=params.get("dir", "") if params.get("dir", "") in DIRS else "asc",
+        page=min(page, MAX_PAGE),
+    )
+
+
+def _chips(
+    request: Request, query: _TitlesQuery, accounts: list[TraktAccount]
+) -> list[tuple[str, str]]:
+    """One (label, url without that filter) per active filter, in the filter bar's order."""
+    t = partial(i18n.t, lang(request))
+    names = {a.id: a.username for a in accounts}
+    chips: list[tuple[str, str]] = []
+    if query.q:
+        chips.append((t("trakt.titles.chip.q", q=query.q), query.url(drop="q")))
+    if query.kind:
+        kind = t(f"trakt.titles.type.{query.kind}")
+        chips.append((t("trakt.titles.chip.type", v=kind), query.url(drop="type")))
+    if query.year_from is not None:
+        chips.append((t("trakt.titles.chip.year_from", n=query.year_from),
+                      query.url(drop="year_from")))
+    if query.year_to is not None:
+        chips.append((t("trakt.titles.chip.year_to", n=query.year_to), query.url(drop="year_to")))
+    if query.seen_days is not None:
+        chips.append((t("trakt.titles.chip.seen", n=query.seen_days), query.url(drop="seen_days")))
+    for account_id, sends in (query.account_states or {}).items():
+        state = t("trakt.rule.seg.send" if sends else "trakt.rule.seg.block")
+        chips.append((t("trakt.titles.chip.account", username=names[account_id], state=state),
+                      query.url(drop=f"a{account_id}")))
+    if query.unassigned:
+        chips.append((t("trakt.titles.unassigned"), query.url(drop="unassigned")))
+    return chips
+
+
+def _sort_headers(query: _TitlesQuery, accounts: list[TraktAccount]) -> dict[str, dict[str, str]]:
+    """Per column: the URL that sorts by it (toggling the direction on the active one)."""
+    out = {}
+    for column in (*SORTS, *(f"{ACCOUNT_SORT}{a.id}" for a in accounts)):
+        active = query.sort == column
+        flipped = "desc" if active and query.dir == "asc" else "asc"
+        sorted_query = replace(query, sort=column, dir=flipped)
+        out[column] = {
+            "url": sorted_query.url(),
+            "aria": ("ascending" if query.dir == "asc" else "descending") if active else "",
+        }
+    return out
+
+
 @router.get("/titles", response_model=None)
-def titles_page(
-    request: Request,
-    kind: Annotated[str, Query(alias="type")] = "all",
-    mode: Annotated[str, Query(alias="filter")] = "all",
-    account: str = "",
-    letter: str = "",
-    q: str = "",
-    after: str = "",
-) -> Response:
+def titles_page(request: Request) -> Response:
     _require_trakt(request)
     store = request.app.state.trakt_store
     accounts = store.list_accounts()
-    kind = kind if kind in TYPES else "all"
-    mode = mode if mode in MODES else "all"
-    account_id = _int(account)
-    if account_id not in {a.id for a in accounts}:
-        account_id = None
-    letter = letter if letter in LETTERS else ""
-    q = q.strip()
-    after_key = tuple(after.split(KEY_SEP, 2)) if after else None
-    if after_key is not None and len(after_key) != 3:
-        after_key = None
+    query = _titles_query(request, [a.id for a in accounts])
     rules = _all_rules(request, accounts)
+    defaults = {a.id: a.defaults for a in accounts}
     listed = _titles(request)
     library = request.app.state.catalog.library
     if library is not None and hide_missing(request):
         listed = filter_in_library(listed, library)
     found = filter_titles(
-        listed, kind=kind, mode=mode, account_id=account_id, letter=letter, q=q,
-        rules=rules, defaults={a.id: a.defaults for a in accounts},
+        listed, kind=query.kind, q=query.q, year_from=query.year_from, year_to=query.year_to,
+        seen_days=query.seen_days, account_states=query.account_states,
+        unassigned=query.unassigned, rules=rules, defaults=defaults,
         enabled={a.id for a in accounts if a.enabled}, now=datetime.now(UTC),
     )
-    # Keyset paging: continue strictly after the last row seen, whatever changed since.
-    rest = [t for t in found if after_key is None or sort_key(t) > after_key]
-    shown = rest[:PAGE_SIZE]
-    params = {
-        "type": kind if kind != "all" else "",
-        "filter": mode if mode != "all" else "",
-        "account": account_id or "",
-        "letter": letter,
-        "q": q,
-    }
-    params = {k: v for k, v in params.items() if v != ""}
-    query = urlencode(params)
-    more = None
-    if len(rest) > PAGE_SIZE:
-        more = f"{TITLES_URL}?" + urlencode({**params, "after": KEY_SEP.join(sort_key(shown[-1]))})
+    ordered = sort_titles(found, query.sort, query.dir, rules, defaults)
+    # Offset paging: page N is rows (N-1)*50 to N*50 of the chosen order. A rule change under an
+    # a<id> filter or an acc<id> sort moves rows, so the next page can skip or repeat a few.
+    start = (query.page - 1) * PAGE_SIZE
+    shown = ordered[start:start + PAGE_SIZE]
+    more_url = None
+    if len(ordered) > start + PAGE_SIZE:
+        more_url = replace(query, page=query.page + 1).url(page=True)
     ctx = {
         "rows": [_row_view(t, accounts, rules) for t in shown],
-        "more_url": more,
-        "next_url": TITLES_URL + (f"?{query}" if query else ""),
+        "more_url": more_url,
+        "next_url": query.url(page=True),
+        "accounts": accounts,
     }
-    partial = is_htmx(request) and request.headers.get("hx-history-restore-request") != "true"
-    if partial:
-        response: HTMLResponse = render(request, "partials/rule_rows.html", **ctx)
+    layout = request.query_params.get("layout", "")
+    restore = request.headers.get("hx-history-restore-request") == "true"
+    if is_htmx(request) and not restore and layout in LAYOUTS:
+        # "Load more": the next rows of one layout only.
+        response: HTMLResponse = render(request, "partials/rule_rows.html", layout=layout, **ctx)
     else:
+        chips = _chips(request, query, accounts)
+        t = partial(i18n.t, lang(request))
         response = render(
-            request, "trakt_titles.html", total=len(found), accounts=accounts, kind=kind,
-            mode=mode, account_id=account_id, letter=letter, q=q,
-            account_options=[(a.id, a.username) for a in accounts],
-            letter_options=[(c, c) for c in LETTERS],
-            active=sum(1 for v in (kind != "all", mode != "all", account_id, letter) if v),
+            request, "trakt_titles.html", total=len(found), query=query,
+            chips=chips, clear_url=_TitlesQuery(sort=query.sort, dir=query.dir).url(),
+            sorts=_sort_headers(query, accounts),
+            seen_choices=[(n, t("trakt.titles.seen.days", n=n)) for n in SEEN_DAYS],
+            sort_options=[
+                *((s, t(f"trakt.titles.col.{s}")) for s in SORTS),
+                *((f"{ACCOUNT_SORT}{a.id}", a.username) for a in accounts),
+            ],
             **ctx,
         )
+        if is_htmx(request) and not restore:
+            response.headers["HX-Push-Url"] = query.url(page=True)
     response.headers["Vary"] = "HX-Request"
     return response
 
@@ -383,17 +503,18 @@ def titles_page(
 @router.post("/rules", response_model=None)
 def set_rule(
     request: Request,
-    account_id: Annotated[int, Form()] = 0,
+    account_id: Annotated[str, Form()] = "",
     kind: Annotated[str, Form()] = "",
     title_id: Annotated[str, Form()] = "",
     next_url: Annotated[str, Form(alias="next")] = "",
     state: Annotated[str, Form()] = "",
+    layout: Annotated[str, Form()] = "cards",
 ) -> Response:
     """Set one account's rule on one title; every token of the title gets the rule."""
     _require_trakt(request)
     if state not in RULE_VALUE:
         raise HTTPException(status_code=400)
-    account = _account_or_404(request, account_id)
+    account = _account_or_404(request, _int(account_id) or 0)
     titles = _titles(request)
     tokens = tokens_of(titles, kind, title_id)
     if tokens is None:
@@ -408,6 +529,7 @@ def set_rule(
     return render(
         request, "partials/rule_row.html",
         r=_row_view(title, accounts, _all_rules(request, accounts)), next_url=next_url,
+        layout=layout if layout in LAYOUTS else "cards",
     )
 
 
@@ -469,7 +591,7 @@ def _account_page(
         a=_account_view(request, account),
         runs=[_run_view(r) for r in store.last_runs(account.id, RUN_LIMIT)],
         receiving=receiving,
-        titles_url=f"{TITLES_URL}?account={account.id}",
+        titles_url=f"{TITLES_URL}?a{account.id}=send",
         **_backlog_view(request, account, message) if account.backlog_state == "pending" else {},
     )
 

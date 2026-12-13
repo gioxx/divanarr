@@ -5,13 +5,13 @@ import pytest
 from divanarr.models import ExternalIds, Play, WatchFact
 from divanarr.trakt.planner import INITIAL_DEFAULTS, Defaults, plan_account
 from divanarr.trakt.titles import (
-    NEW_WINDOW,
+    RuleTitle,
     effective,
     filter_titles,
-    letter_of,
     list_titles,
     receives,
     rule_state,
+    sort_titles,
     tokens_of,
 )
 
@@ -123,14 +123,6 @@ def test_receives_agrees_with_the_planner() -> None:
     assert receives("movie", rows["M"].tokens, rules, account.defaults) is True and "M" in sent
 
 
-def test_letter_of() -> None:
-    assert letter_of("The Matrix") == "T"
-    assert letter_of("Amélie") == "A"
-    assert letter_of("1917") == "#"
-    assert letter_of('"Quoted"') == "Q"
-    assert letter_of("") == "#"
-
-
 def _rows():
     facts = [
         fact("jf-alice", "movie", "The Matrix", ExternalIds(tmdb=603), NOW - timedelta(hours=3)),
@@ -149,34 +141,119 @@ def _names(rows):
     return {r.title for r in rows}
 
 
-def test_filter_titles_by_type_letter_and_search() -> None:
+def test_filter_titles_by_type_and_search() -> None:
     rows = _rows()
-    common = dict(account_id=None, mode="all", rules={}, defaults={}, enabled=set(), now=NOW)
+    common = dict(rules={}, defaults={}, enabled=set(), now=NOW)
     assert _names(filter_titles(rows, kind="movie", **common)) == {
         "The Matrix", "Amélie", "Zodiac", "1917"}
     assert _names(filter_titles(rows, kind="show", **common)) == {"Some Show", "Old Show"}
-    assert _names(filter_titles(rows, kind="all", letter="A", **common)) == {"Amélie"}
-    assert _names(filter_titles(rows, kind="all", letter="#", **common)) == {"1917"}
-    assert _names(filter_titles(rows, kind="all", q="AMELIE", **common)) == {"Amélie"}
+    assert len(filter_titles(rows, kind="bogus", **common)) == 6
+    assert _names(filter_titles(rows, q="AMELIE", **common)) == {"Amélie"}
 
 
-def test_filter_titles_unassigned_new_and_account() -> None:
+def _dated():
+    """Titles with years and first-seen dates spread out, for the range filters and sorts."""
+    def t(title_id, kind, title, year, days):
+        return RuleTitle(title_id=title_id, kind=kind, title=title, year=year, poster=None,
+                         tokens=frozenset({title_id}),
+                         first_seen=None if days is None else NOW - timedelta(days=days))
+    return [
+        t("movie|tmdb:1", "movie", "Alpha", 1999, 3),
+        t("movie|tmdb:2", "movie", "Bravo", 2010, 40),
+        t("show|tvdb:3", "show", "Charlie", 2020, 200),
+        t("movie|tmdb:4", "movie", "Delta", None, None),
+        t("show|tvdb:5", "show", "Echo", 2010, 400),
+    ]
+
+
+def test_filter_titles_by_year_range_and_first_seen() -> None:
+    rows = _dated()
+    common = dict(rules={}, defaults={}, enabled=set(), now=NOW)
+    assert _names(filter_titles(rows, year_from=2010, **common)) == {"Bravo", "Charlie", "Echo"}
+    assert _names(filter_titles(rows, year_to=2010, **common)) == {"Alpha", "Bravo", "Echo"}
+    assert _names(filter_titles(rows, year_from=2010, year_to=2010, **common)) == {"Bravo", "Echo"}
+    assert _names(filter_titles(rows, seen_days=7, **common)) == {"Alpha"}
+    assert _names(filter_titles(rows, seen_days=90, **common)) == {"Alpha", "Bravo"}
+    assert _names(filter_titles(rows, seen_days=365, **common)) == {"Alpha", "Bravo", "Charlie"}
+
+
+def test_filter_titles_by_account_state_and_unassigned() -> None:
     rows = _rows()
     rules = {
         1: {("show", "show|tvdb:5"): True, ("movie", "movie|tmdb:1949"): False},
         2: {("movie", "movie|tmdb:1949"): False},
     }
-    base = dict(kind="all", rules=rules, defaults={1: INITIAL_DEFAULTS}, now=NOW)
-    unassigned = filter_titles(rows, mode="unassigned", account_id=None, enabled={1, 2}, **base)
+    base = dict(rules=rules, defaults={1: INITIAL_DEFAULTS}, now=NOW)
+    unassigned = filter_titles(rows, unassigned=True, enabled={1, 2}, **base)
     assert _names(unassigned) == {"Old Show", "Zodiac"}
     # A disabled account receives nothing for this purpose.
-    only_two = filter_titles(rows, mode="unassigned", account_id=None, enabled={2}, **base)
+    only_two = filter_titles(rows, unassigned=True, enabled={2}, **base)
     assert _names(only_two) == {"Old Show", "Zodiac", "Some Show"}
-    new = filter_titles(rows, mode="new", account_id=None, enabled={1, 2}, **base)
-    assert _names(new) == {"The Matrix"}  # Some Show is recent but has a rule
-    got = filter_titles(rows, mode="all", account_id=1, enabled={1, 2}, **base)
-    assert _names(got) == {"The Matrix", "Amélie", "1917", "Some Show"}
-    assert NEW_WINDOW == timedelta(days=14)
+    sends = filter_titles(rows, account_states={1: True}, enabled={1, 2}, **base)
+    assert _names(sends) == {"The Matrix", "Amélie", "1917", "Some Show"}
+    blocks = filter_titles(rows, account_states={1: False}, enabled={1, 2}, **base)
+    assert _names(blocks) == {"Zodiac", "Old Show"}
+    both = filter_titles(rows, account_states={1: True, 2: False}, enabled={1, 2}, **base)
+    assert _names(both) == {"Some Show"}
+
+
+def test_filter_titles_all_stacked() -> None:
+    rows = _dated()
+    rules = {1: {("movie", "movie|tmdb:2"): False}}
+    got = filter_titles(
+        rows, kind="movie", q="a", year_from=1990, year_to=2015, seen_days=90,
+        account_states={1: True}, unassigned=False, rules=rules,
+        defaults={1: INITIAL_DEFAULTS}, enabled={1}, now=NOW,
+    )
+    assert _names(got) == {"Alpha"}  # Bravo is blocked for account 1
+    assert filter_titles(rows, kind="movie", account_states={1: True}, unassigned=True,
+                         rules=rules, defaults={}, enabled={1}, now=NOW) == []
+
+
+def _order(rows):
+    return [r.title for r in rows]
+
+
+def test_sort_titles_each_key_both_directions() -> None:
+    rows = _dated()
+    s = lambda sort, d="asc": _order(sort_titles(rows, sort, d, {}, {}))  # noqa: E731
+    assert s("title") == ["Alpha", "Bravo", "Charlie", "Delta", "Echo"]
+    assert s("title", "desc") == ["Echo", "Delta", "Charlie", "Bravo", "Alpha"]
+    assert s("kind") == ["Alpha", "Bravo", "Delta", "Charlie", "Echo"]
+    assert s("kind", "desc") == ["Charlie", "Echo", "Alpha", "Bravo", "Delta"]
+    # ties break on title ascending in either direction; a missing value goes last
+    assert s("year") == ["Alpha", "Bravo", "Echo", "Charlie", "Delta"]
+    assert s("year", "desc") == ["Charlie", "Bravo", "Echo", "Alpha", "Delta"]
+    assert s("seen") == ["Echo", "Charlie", "Bravo", "Alpha", "Delta"]
+    assert s("seen", "desc") == ["Alpha", "Bravo", "Charlie", "Echo", "Delta"]
+    # anything unknown sorts by title
+    assert s("bogus") == s("title") and s("acc") == s("title") and s("acc9") == s("title")
+    assert s("bogus", "desc") == s("title", "desc")
+
+
+def test_sort_titles_ties_break_on_title_then_id() -> None:
+    def t(title_id, title):
+        return RuleTitle(title_id=title_id, kind="movie", title=title, year=2000, poster=None,
+                         tokens=frozenset({title_id}), first_seen=NOW)
+    rows = [t("movie|tmdb:9", "Same"), t("movie|tmdb:1", "Same"), t("movie|tmdb:5", "Other")]
+    ids = lambda sort, d: [r.title_id for r in sort_titles(rows, sort, d, {}, {})]  # noqa: E731
+    for d in ("asc", "desc"):
+        assert ids("year", d) == ["movie|tmdb:5", "movie|tmdb:1", "movie|tmdb:9"]
+    assert ids("title", "desc") == ["movie|tmdb:1", "movie|tmdb:9", "movie|tmdb:5"]
+
+
+def test_sort_titles_by_account_uses_the_effective_state() -> None:
+    rows = _dated()
+    rules = {1: {("movie", "movie|tmdb:2"): False, ("show", "show|tvdb:5"): True}}
+    defaults = {1: INITIAL_DEFAULTS}
+    asc = _order(sort_titles(rows, "acc1", "asc", rules, defaults))
+    # Send first: the unruled movies (default Send) and Echo (rule Send), then Block
+    assert asc == ["Alpha", "Delta", "Echo", "Bravo", "Charlie"]
+    desc = _order(sort_titles(rows, "acc1", "desc", rules, defaults))
+    assert desc == ["Bravo", "Charlie", "Alpha", "Delta", "Echo"]
+    flipped = {1: Defaults(movie=False, show=True)}
+    assert _order(sort_titles(rows, "acc1", "asc", {}, flipped)) == [
+        "Charlie", "Echo", "Alpha", "Bravo", "Delta"]
 
 
 @pytest.mark.parametrize(
@@ -201,10 +278,10 @@ def test_filter_titles_uses_each_account_defaults() -> None:
     rows = _rows()
     # Account 2 sends shows by default and blocks movies; account 1 keeps the initial ones.
     defaults = {1: INITIAL_DEFAULTS, 2: Defaults(movie=False, show=True)}
-    base = dict(kind="all", rules={}, defaults=defaults, now=NOW)
-    got = filter_titles(rows, mode="all", account_id=2, enabled={1, 2}, **base)
+    base = dict(rules={}, defaults=defaults, now=NOW)
+    got = filter_titles(rows, account_states={2: True}, enabled={1, 2}, **base)
     assert _names(got) == {"Some Show", "Old Show"}
-    unassigned = filter_titles(rows, mode="unassigned", account_id=None, enabled={1, 2}, **base)
+    unassigned = filter_titles(rows, unassigned=True, enabled={1, 2}, **base)
     assert _names(unassigned) == set()
-    only_one = filter_titles(rows, mode="unassigned", account_id=None, enabled={1}, **base)
+    only_one = filter_titles(rows, unassigned=True, enabled={1}, **base)
     assert _names(only_one) == {"Some Show", "Old Show"}

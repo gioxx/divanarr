@@ -496,6 +496,82 @@
   .defaults-table .segment {
     @apply flex-1;
   }
+  /* Titles filter bar: a disclosure below md (2 columns), inline and wrapping from md. */
+  .filter-panel {
+    @apply mt-3 grid grid-cols-2 gap-3 md:flex md:flex-wrap md:items-end;
+  }
+  .filter-field {
+    @apply min-w-0 md:w-auto md:min-w-[10rem];
+  }
+  .filter-label {
+    @apply mb-1 block truncate text-xs font-semibold uppercase tracking-wide text-muted;
+  }
+  .filter-input {
+    @apply h-12 w-full rounded-md border border-border bg-surface px-3 text-base font-medium text-text;
+  }
+  .filter-input:focus-visible {
+    outline-offset: 0;
+    border-color: var(--accent);
+  }
+  .filter-check {
+    @apply col-span-2 flex min-h-12 cursor-pointer items-center gap-2 rounded-md border border-border bg-surface px-3 text-sm font-medium;
+  }
+  .filter-chips {
+    @apply mt-2 flex flex-wrap items-center gap-2;
+  }
+  .filter-chip {
+    @apply inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-md border border-border bg-surface pl-3 pr-2 text-sm font-medium text-text transition-colors hover:bg-surface-2 md:min-h-9;
+  }
+  .filter-chip svg {
+    @apply text-muted;
+  }
+  .filter-clear {
+    @apply inline-flex min-h-11 items-center rounded-md px-2 text-sm font-semibold text-accent underline md:min-h-9;
+  }
+  /* Titles table (md+): sortable headers fill the cell; account columns hold a compact Send/Block. */
+  .data-table thead th.sortable {
+    @apply p-0;
+  }
+  .sort-link {
+    @apply flex min-h-11 w-full items-center gap-1 px-3 transition-colors hover:text-text;
+  }
+  .sort-link:focus-visible {
+    outline-offset: -2px;
+  }
+  th[aria-sort] > .sort-link {
+    @apply text-text;
+  }
+  .sort-arrow {
+    @apply shrink-0 text-accent;
+  }
+  .data-table thead th.account-col {
+    @apply w-px normal-case tracking-normal;
+  }
+  .data-table thead th.account-col .sort-link {
+    @apply max-w-[10rem] font-mono;
+  }
+  .data-table.titles-table tbody tr {
+    @apply border-t border-border first:border-t-0;
+  }
+  .data-table.titles-table tbody tr > th,
+  .data-table.titles-table tbody tr > td {
+    @apply px-3 py-2 align-middle font-sans text-sm;
+  }
+  .data-table.titles-table tbody tr > td.meta {
+    @apply font-mono text-xs text-muted;
+  }
+  .titles-table .history-thumb {
+    @apply h-12 w-8;
+  }
+  .titles-table .account-cell {
+    @apply w-px whitespace-nowrap;
+  }
+  .titles-table .segment {
+    @apply min-h-9 px-2.5;
+  }
+  .data-table.titles-table tbody tr.more-row > td {
+    @apply p-2;
+  }
   .filter-toggle {
     @apply absolute right-0 top-0.5 flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-md border border-border bg-surface text-text;
   }

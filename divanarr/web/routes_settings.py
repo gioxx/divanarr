@@ -213,13 +213,14 @@ def set_trakt_default(
         kind not in TRAKT_DEFAULT_KINDS
         or send not in TRAKT_DEFAULT_SEND
         or not (account_id.isascii() and account_id.isdecimal())
+        or len(account_id) > 19  # longer than SQLite's largest integer
     ):
         return Response("invalid default", status_code=400)
     # Every known title, not only those in the library, so each keeps its outcome.
     known = list_titles(*source_data(state.repo, store, state.people))
     try:
         store.set_default(int(account_id), kind, TRAKT_DEFAULT_SEND[send], known)
-    except LookupError:
+    except (LookupError, OverflowError):  # an id SQLite cannot bind belongs to no account
         return Response("unknown account", status_code=404)
     if is_htmx(request):
         return render(

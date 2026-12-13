@@ -1,9 +1,19 @@
-{#- A page of rule rows plus the "Load more" row. Context: rows, more_url, next_url. -#}
+{#- A page of rule rows plus the "Load more" row, in one layout.
+    Context: rows, more_url, next_url, accounts, layout ("table": <tr> rows; "cards": <li> cards). -#}
 {%- for r in rows %}
 {% include "partials/rule_row.html" %}
 {%- endfor %}
 {%- if more_url %}
+{%- set more_hx = more_url ~ ("&" if "?" in more_url else "?") ~ "layout=" ~ layout %}
+{%- if layout == "table" %}
+<tr class="more-row">
+  <td colspan="{{ 4 + accounts | length }}">
+    <a href="{{ more_url }}" hx-get="{{ more_hx }}" hx-target="closest tr" hx-swap="outerHTML" class="btn-secondary w-full">{{ t('trakt.titles.more') }}</a>
+  </td>
+</tr>
+{%- else %}
 <li class="min-w-0">
-  <a href="{{ more_url }}" hx-get="{{ more_url }}" hx-target="closest li" hx-swap="outerHTML" class="btn-secondary w-full">{{ t('trakt.titles.more') }}</a>
+  <a href="{{ more_url }}" hx-get="{{ more_hx }}" hx-target="closest li" hx-swap="outerHTML" class="btn-secondary w-full">{{ t('trakt.titles.more') }}</a>
 </li>
+{%- endif %}
 {%- endif %}

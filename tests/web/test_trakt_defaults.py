@@ -151,6 +151,17 @@ def test_unknown_account_is_404(tclient: TestClient) -> None:
     assert resp.status_code == 404
 
 
+def test_account_id_too_large_for_sqlite_is_404(tclient: TestClient) -> None:
+    store = tclient.app.state.trakt_store
+    carol = _account(tclient, "carol")
+    for huge in ("9" * 19, "9" * 25, str(2**63), "1" * 5000):
+        for headers in ({}, HX):
+            resp = tclient.post(URL, data={"account_id": huge, "kind": "movie", "send": "0"},
+                                headers=headers)
+            assert resp.status_code in (400, 404), huge
+    assert store.get_account(carol).defaults.movie is True
+
+
 def test_cross_site_post_is_403(tclient: TestClient) -> None:
     store = tclient.app.state.trakt_store
     carol = _account(tclient, "carol")

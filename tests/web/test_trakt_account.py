@@ -113,7 +113,7 @@ def test_account_page_counts_what_it_receives(tclient: TestClient) -> None:
     acc = store.add_account("carol", TOKENS, baseline_at=NOW)
     store.set_rule(acc, "movie", frozenset({"movie|tmdb:68"}), False)
     body = tclient.get(f"/trakt/{acc}").text
-    assert f'href="/trakt/titles?account={acc}"' in body
+    assert f'href="/trakt/titles?a{acc}=send"' in body
     assert "2 titles" in body  # Heat and Alien; Brazil blocked, the show defaults to block
     store.set_rule(acc, "show", frozenset({"show|tvdb:5"}), True)
     assert "3 titles" in tclient.get(f"/trakt/{acc}").text
