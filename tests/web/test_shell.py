@@ -393,8 +393,11 @@ def test_no_links_no_group_and_no_header_button(client: TestClient) -> None:
     client.cookies.set("lang", "en")
     body = client.get("/_shell").text
     assert not re.search(r"<h2[^>]*>\s*Links\s*</h2>", _side_nav(body))
-    assert "header-links" not in body
+    assert "header-links-summary" not in body
     assert "<details" not in _header(body)
+    # The empty wrappers stay, so the links card can fill them out of band.
+    assert re.search(r'<div id="side-links" class="contents">\s*</div>', _side_nav(body))
+    assert re.search(r'<div id="header-links-slot" class="contents">\s*</div>', _header(body))
 
 
 def test_header_menu_below_md(client: TestClient) -> None:

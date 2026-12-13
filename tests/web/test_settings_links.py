@@ -286,3 +286,88 @@ def test_refused_31st_link_names_the_limit(web: TestClient) -> None:
     assert response.status_code == 400
     assert f"You can keep up to {MAX_LINKS} links" in response.text
     assert "{max}" not in response.text
+
+
+# The sidebar group and the header menu live outside the card: every HTMX answer of the card
+# carries out-of-band copies of both, so they change without a reload.
+
+
+def _oob(body: str, wrapper_id: str) -> str:
+    """The out-of-band element with `wrapper_id`, up to the next one (or the end)."""
+    match = re.search(rf'<div id="{wrapper_id}"[^>]*>', body)
+    assert match, wrapper_id
+    assert 'hx-swap-oob="true"' in match.group(0)
+    rest = body[match.end():]
+    following = re.search(r'<div id="(side-links|header-links-slot)"', rest)
+    return rest[: following.start()] if following else rest
+
+
+def test_htmx_add_carries_oob_sidebar_and_header_menu(web: TestClient) -> None:
+    body = web.post("/settings/links", data=SONARR, headers=HX).text
+    assert body.lstrip().startswith("<section")
+    side = _oob(body, "side-links")
+    assert re.search(r"<h2[^>]*>\s*Links\s*</h2>", side)
+    assert 'href="http://sonarr.example.local:8989/"' in side
+    assert "user-link" in side
+    header = _oob(body, "header-links-slot")
+    assert '<details class="header-links' in header
+    assert 'href="http://sonarr.example.local:8989/"' in header
+
+
+def test_htmx_edit_and_move_refresh_the_oob_copies(web: TestClient) -> None:
+    a = web.app.state.links.add(**SONARR)
+    b = web.app.state.links.add("Radarr", "https://radarr.example.local/", "radarr")
+    body = web.post(
+        f"/settings/links/{a.id}", data={**SONARR, "name": "Sonarr 4K"}, headers=HX
+    ).text
+    assert "Sonarr 4K" in _oob(body, "side-links")
+    assert "Sonarr 4K" in _oob(body, "header-links-slot")
+    body = web.post(f"/settings/links/{b.id}/move", data={"direction": "up"}, headers=HX).text
+    side = _oob(body, "side-links")
+    assert side.index("Radarr") < side.index("Sonarr 4K")
+
+
+def test_htmx_delete_of_last_link_empties_the_oob_wrappers(web: TestClient) -> None:
+    a = web.app.state.links.add(**SONARR)
+    body = web.post(f"/settings/links/{a.id}/delete", headers=HX).text
+    for wrapper in ("side-links", "header-links-slot"):
+        part = _oob(body, wrapper)
+        assert "<a" not in part and "<details" not in part and "<h2" not in part
+
+
+def test_refused_htmx_add_keeps_the_oob_copies_current(web: TestClient) -> None:
+    web.app.state.links.add(**SONARR)
+    body = web.post(
+        "/settings/links", data={**SONARR, "name": "Bad", "url": "ftp://x"}, headers=HX
+    ).text
+    assert 'href="http://sonarr.example.local:8989/"' in _oob(body, "side-links")
+    assert 'href="http://sonarr.example.local:8989/"' in _oob(body, "header-links-slot")
+
+
+def test_plain_posts_and_pages_have_no_oob_markup(web: TestClient) -> None:
+    web.app.state.links.add(**SONARR)
+    assert web.post("/settings/links", data={**SONARR, "name": "B"}).status_code == 303
+    page = web.get("/settings").text
+    assert "hx-swap-oob" not in page
+    assert 'id="side-links"' in page and 'id="header-links-slot"' in page
+
+
+@pytest.mark.parametrize("action", ["edit", "move", "delete"])
+def test_stale_htmx_action_rerenders_the_card_with_a_notice(web: TestClient, action) -> None:
+    a = web.app.state.links.add(**SONARR)
+    b = web.app.state.links.add("Radarr", "https://radarr.example.local/", "radarr")
+    web.app.state.links.delete(a.id)  # gone in another tab
+    path, data = {
+        "edit": (f"/settings/links/{a.id}", SONARR),
+        "move": (f"/settings/links/{a.id}/move", {"direction": "down"}),
+        "delete": (f"/settings/links/{a.id}/delete", {}),
+    }[action]
+    response = web.post(path, data=data, headers=HX)
+    assert response.status_code == 200
+    assert response.text.lstrip().startswith("<section")
+    assert 'role="status"' in response.text
+    assert "That link no longer exists" in response.text
+    assert "Radarr" in _oob(response.text, "side-links")
+    assert [link.id for link in _links(web)] == [b.id]
+    # Without JS it stays a plain 404.
+    assert web.post(path, data=data).status_code == 404

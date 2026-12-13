@@ -103,7 +103,10 @@ def _trakt_accounts(state) -> list:
 
 
 def _links_context(
-    request: Request, link_error: str | None = None, link_form: dict | None = None
+    request: Request,
+    link_error: str | None = None,
+    link_form: dict | None = None,
+    link_notice: str | None = None,
 ) -> dict:
     """What partials/links_card.html needs; `link_form` is a refused submission to show again."""
     return {
@@ -112,6 +115,7 @@ def _links_context(
         "link_icon_labels": ICON_LABELS,
         "link_error": link_error,
         "link_form": link_form,
+        "link_notice": link_notice,
         "max_links": MAX_LINKS,
     }
 
@@ -256,17 +260,29 @@ def _link_id(raw: str) -> int | None:
     return int(raw)
 
 
+# HTMX answers render the card plus out-of-band copies of the sidebar group and header menu.
+LINKS_CARD = "partials/links_card_response.html"
+
+
 def _links_done(request: Request) -> Response:
     if is_htmx(request):
-        return render(request, "partials/links_card.html", **_links_context(request))
+        return render(request, LINKS_CARD, **_links_context(request))
     return RedirectResponse("/settings", status_code=303)
+
+
+def _link_missing(request: Request) -> Response:
+    """A link that is gone (deleted in another tab): HTMX gets the current card and a notice."""
+    if is_htmx(request):
+        notice = i18n.t(lang(request), "settings.links.gone")
+        return render(request, LINKS_CARD, **_links_context(request, link_notice=notice))
+    return Response("unknown link", status_code=404)
 
 
 def _links_refused(request: Request, exc: LinkError, form: dict) -> HTMLResponse:
     message = i18n.t(lang(request), exc.key, max=MAX_LINKS)
     ctx = _links_context(request, message, form)
     if is_htmx(request):
-        return render(request, "partials/links_card.html", status_code=400, **ctx)
+        return render(request, LINKS_CARD, status_code=400, **ctx)
     return _page(request, status_code=400, links_ctx=ctx)
 
 
@@ -294,11 +310,11 @@ def update_link(
 ) -> Response:
     target = _link_id(link_id)
     if target is None:
-        return Response("unknown link", status_code=404)
+        return _link_missing(request)
     try:
         request.app.state.links.update(target, name, url, icon)
     except (LookupError, OverflowError):
-        return Response("unknown link", status_code=404)
+        return _link_missing(request)
     except LinkError as exc:
         return _links_refused(request, exc, {"id": target, "name": name, "url": url, "icon": icon})
     return _links_done(request)
@@ -310,13 +326,13 @@ def move_link(
 ) -> Response:
     target = _link_id(link_id)
     if target is None:
-        return Response("unknown link", status_code=404)
+        return _link_missing(request)
     if direction not in LINK_DIRECTIONS:
         return Response("invalid direction", status_code=400)
     try:
         request.app.state.links.move(target, direction)
     except (LookupError, OverflowError):
-        return Response("unknown link", status_code=404)
+        return _link_missing(request)
     return _links_done(request)
 
 
@@ -324,11 +340,11 @@ def move_link(
 def delete_link(request: Request, link_id: str) -> Response:
     target = _link_id(link_id)
     if target is None:
-        return Response("unknown link", status_code=404)
+        return _link_missing(request)
     try:
         request.app.state.links.delete(target)
     except (LookupError, OverflowError):
-        return Response("unknown link", status_code=404)
+        return _link_missing(request)
     return _links_done(request)
 
 

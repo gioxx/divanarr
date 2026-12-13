@@ -1,0 +1,6 @@
+{#- HTMX answer of the Settings links card: the card, plus out-of-band copies of the sidebar
+    group and the header menu so they follow the change without a reload. -#}
+{%- from "partials/user_links.html" import side_links, header_links with context -%}
+{% include "partials/links_card.html" %}
+{{ side_links(links, oob=true) }}
+{{ header_links(links, oob=true) }}

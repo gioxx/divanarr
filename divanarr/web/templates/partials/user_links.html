@@ -1,0 +1,47 @@
+{#- The user's quick links: the sidebar group (md+) and the header menu (below md).
+    Import "with context" (needs t). `links` comes from render(): every href passed LinksService's
+    http(s) check and every icon is a bundled key. Both wrappers are always rendered, even
+    empty, so an HTMX answer of the Settings links card can replace them out of band
+    (`oob=true`) and the group or the menu appears with the first link. -#}
+{%- from "_icons.html" import icon -%}
+{%- macro user_link(link, cls) -%}
+<a href="{{ link.url }}" target="_blank" rel="noopener noreferrer" class="{{ cls }} user-link">
+  {%- if link.icon == "link" -%}
+  {{ icon("link", "h-5 w-5 shrink-0") }}
+  {%- else -%}
+  <img src="/static/img/apps/{{ link.icon }}.svg" alt="" width="20" height="20" class="h-5 w-5 shrink-0">
+  {%- endif -%}
+  <span class="min-w-0 truncate">{{ link.name }}</span><span class="sr-only"> {{ t('a11y.new_tab') }}</span>
+</a>
+{%- endmacro -%}
+{%- macro side_links(links, oob=false) -%}
+<div id="side-links" class="contents"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {%- if links %}
+  {#- Takes the free space and scrolls, so the footer below always stays on screen. #}
+  <div class="side-links">
+    <h2 id="side-links-title" class="side-heading">{{ t('nav.links') }}</h2>
+    <ul class="side-links-list" aria-labelledby="side-links-title">
+      {%- for link in links %}
+      <li>{{ user_link(link, "side-item") }}</li>
+      {%- endfor %}
+    </ul>
+  </div>
+  {%- endif %}
+</div>
+{%- endmacro -%}
+{%- macro header_links(links, oob=false) -%}
+<div id="header-links-slot" class="contents"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {%- if links %}
+  <details class="header-links md:hidden">
+    <summary class="btn-icon header-links-summary" aria-label="{{ t('nav.links') }}" title="{{ t('nav.links') }}">{{ icon("grid") }}</summary>
+    <div class="header-links-panel">
+      <ul>
+        {%- for link in links %}
+        <li>{{ user_link(link, "header-link") }}</li>
+        {%- endfor %}
+      </ul>
+    </div>
+  </details>
+  {%- endif %}
+</div>
+{%- endmacro -%}

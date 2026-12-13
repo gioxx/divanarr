@@ -338,5 +338,6 @@
   "settings.links.delete_confirm": "Delete the link “{name}”?",
   "settings.links.error.name": "The name must be 1 to 40 characters.",
   "settings.links.error.url": "Enter a full address that starts with http:// or https://.",
-  "settings.links.error.limit": "You can keep up to {max} links. Delete one to add another."
+  "settings.links.error.limit": "You can keep up to {max} links. Delete one to add another.",
+  "settings.links.gone": "That link no longer exists: it may have been deleted in another tab. This is the current list."
 }

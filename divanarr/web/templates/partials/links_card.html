@@ -1,6 +1,6 @@
 {#- Settings card: quick links to the user's other services.
-    Context: links, link_icons, link_icon_labels, max_links, link_error (message or None) and
-    link_form (a refused submission: id is None for the add form). Every form posts, then swaps
+    Context: links, link_icons, link_icon_labels, max_links, link_error (message or None),
+    link_notice (e.g. the link was deleted in another tab; or None) and link_form (a refused submission: id is None for the add form). Every form posts, then swaps
     this card; without JS the server answers 303 to /settings. data-focus-fallback names what
     app.js focuses after the swap when the control that was used is gone or disabled. -#}
 {%- from "_icons.html" import icon %}
@@ -38,6 +38,12 @@
     <span class="text-danger">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}</span>
     <p class="min-w-0 break-words text-sm font-medium">{{ link_error }}</p>
   </div>
+  {%- endif %}
+  {%- if link_notice %}
+  <p role="status" class="mt-3 flex items-start gap-2 rounded-md border border-border bg-surface-2 p-3 text-sm font-medium">
+    <span class="text-muted">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}</span>
+    <span class="min-w-0 break-words">{{ link_notice }}</span>
+  </p>
   {%- endif %}
 
   {%- if links %}

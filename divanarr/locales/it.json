@@ -338,5 +338,6 @@
   "settings.links.delete_confirm": "Eliminare il collegamento “{name}”?",
   "settings.links.error.name": "Il nome deve avere da 1 a 40 caratteri.",
   "settings.links.error.url": "Inserisci un indirizzo completo che inizi con http:// o https://.",
-  "settings.links.error.limit": "Puoi tenere al massimo {max} collegamenti. Eliminane uno per aggiungerne un altro."
+  "settings.links.error.limit": "Puoi tenere al massimo {max} collegamenti. Eliminane uno per aggiungerne un altro.",
+  "settings.links.gone": "Quel collegamento non esiste più: forse è stato eliminato in un'altra scheda. Questo è l'elenco attuale."
 }

@@ -89,7 +89,8 @@
 })();
 
 // Popovers (runs table cells, the header links menu): they work as plain <details>; this
-// only closes an open one on a click outside it or on Escape, and keeps one open at a time.
+// only closes an open one on a click outside it, on Escape or on a link in the header menu,
+// and keeps one open at a time.
 (function () {
   "use strict";
   var POPOVERS = "details.cell-popover, details.header-links";
@@ -99,6 +100,11 @@
     });
   }
   document.addEventListener("click", function (event) {
+    // A quick link in the header menu opens a new tab: close the menu behind it.
+    if (event.target.closest(".header-links .user-link")) {
+      closeAll(null);
+      return;
+    }
     closeAll(event.target.closest(POPOVERS));
   });
   document.addEventListener("keydown", function (event) {
@@ -190,24 +196,30 @@
     }, 0);
   });
 
+  // The focus to restore belongs to one request (its xhr): other swaps that settle meanwhile,
+  // such as the status chip's poll, leave it alone.
   var pending = null;
   document.addEventListener("htmx:beforeRequest", function (event) {
     var form = event.detail.elt;
     if (!form.closest || !form.closest("#links-card")) return;
     var active = document.activeElement;
-    pending = [
-      active && form.contains(active) ? active.id : "",
-      form.getAttribute("data-focus-fallback") || "",
-      "links-title",
-    ];
+    pending = {
+      xhr: event.detail.xhr,
+      ids: [
+        active && form.contains(active) ? active.id : "",
+        form.getAttribute("data-focus-fallback") || "",
+        "links-title",
+      ],
+    };
   });
   document.addEventListener("htmx:afterRequest", function (event) {
+    if (!pending || event.detail.xhr !== pending.xhr) return;
     // Nothing is swapped after a failed request (other than the 400 the card re-renders).
     if (!event.detail.successful && event.detail.xhr.status !== 400) pending = null;
   });
-  document.addEventListener("htmx:afterSettle", function () {
-    if (!pending || !document.getElementById("links-card")) return;
-    var ids = pending;
+  document.addEventListener("htmx:afterSettle", function (event) {
+    if (!pending || event.detail.xhr !== pending.xhr || !document.getElementById("links-card")) return;
+    var ids = pending.ids;
     pending = null;
     for (var i = 0; i < ids.length; i++) {
       var el = ids[i] && document.getElementById(ids[i]);
