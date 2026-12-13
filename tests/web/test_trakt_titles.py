@@ -246,3 +246,76 @@ def test_titles_page_without_accounts_explains(tclient: TestClient) -> None:
     _seed(tclient)
     body = tclient.get("/trakt/titles").text
     assert "Connect a Trakt account" in body
+
+
+def _library(client: TestClient) -> None:
+    from divanarr.catalog import build_catalog
+    from divanarr.library import LibraryItem
+
+    state = client.app.state
+    state.repo.replace_library(
+        "jellyfin",
+        [LibraryItem("movie", ExternalIds(tmdb=603)),
+         LibraryItem("episode", ExternalIds(tvdb=5), season=1, episode=1)],
+        NOW,
+    )
+    state.catalog = build_catalog(state.repo, state.people, library_sources=["jellyfin"])
+    assert state.catalog.library is not None
+
+
+def test_titles_list_hides_titles_not_in_library(tclient: TestClient) -> None:
+    _seed(tclient)
+    _account(tclient, "carol")
+    _library(tclient)
+    resp = tclient.get("/trakt/titles")
+    assert set(_titles(resp.text)) == {"The Matrix", "Some Show"}
+    assert set(_titles(tclient.get("/trakt/titles?type=movie").text)) == {"The Matrix"}
+    tclient.post("/settings/library", data={"hide_missing": "0"})
+    resp = tclient.get("/trakt/titles")
+    assert len(_titles(resp.text)) == 6
+
+
+def test_titles_paging_and_total_follow_library(tclient: TestClient) -> None:
+    _seed(tclient)
+    _account(tclient, "carol")
+    _library(tclient)
+    body = tclient.get("/trakt/titles").text
+    assert "2 titles" in body
+    assert "Zodiac" not in body
+
+
+def test_rule_on_hidden_title_still_resolves(tclient: TestClient) -> None:
+    from divanarr.web.routes_trakt import _titles as listed
+
+    _seed(tclient)
+    carol = _account(tclient, "carol")
+    _library(tclient)
+    assert "Zodiac" not in tclient.get("/trakt/titles").text
+    zodiac = next(t for t in listed(_request(tclient)) if t.title == "Zodiac")
+    resp = tclient.post(
+        "/trakt/rules",
+        data={"account_id": carol, "kind": "movie", "title_id": zodiac.title_id},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    rules = tclient.app.state.trakt_store.rules(carol)
+    assert {k for k in rules if k[0] == "movie"} == {("movie", t) for t in zodiac.tokens}
+    assert all(rules[("movie", t)] is True for t in zodiac.tokens)
+
+
+def _request(client: TestClient):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(app=client.app)
+
+
+def test_receives_count_ignores_switch(tclient: TestClient) -> None:
+    _seed(tclient)
+    carol = _account(tclient, "carol")
+    _library(tclient)
+    on = tclient.get(f"/trakt/{carol}").text
+    tclient.post("/settings/library", data={"hide_missing": "0"})
+    off = tclient.get(f"/trakt/{carol}").text
+    assert on == off
+    # 4 movies are received by default, 3 of them missing from the library
+    assert "4 titles" in on  # the 4 movies; the shows default to block

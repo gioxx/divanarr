@@ -22,6 +22,7 @@ from divanarr.trakt.store import TraktAccount
 from divanarr.trakt.sync import backlog_key, source_data
 from divanarr.trakt.titles import (
     RuleTitle,
+    filter_in_library,
     filter_titles,
     list_titles,
     receives,
@@ -29,7 +30,7 @@ from divanarr.trakt.titles import (
     sort_key,
     tokens_of,
 )
-from divanarr.web.deps import is_htmx, render
+from divanarr.web.deps import hide_missing, is_htmx, render
 
 router = APIRouter(prefix="/trakt")
 logger = logging.getLogger("divanarr.web.trakt")
@@ -336,8 +337,12 @@ def titles_page(
     if after_key is not None and len(after_key) != 3:
         after_key = None
     rules = _all_rules(request, accounts)
+    listed = _titles(request)
+    library = request.app.state.catalog.library
+    if library is not None and hide_missing(request):
+        listed = filter_in_library(listed, library)
     found = filter_titles(
-        _titles(request), kind=kind, mode=mode, account_id=account_id, letter=letter, q=q,
+        listed, kind=kind, mode=mode, account_id=account_id, letter=letter, q=q,
         rules=rules, enabled={a.id for a in accounts if a.enabled}, now=datetime.now(UTC),
     )
     # Keyset paging: continue strictly after the last row seen, whatever changed since.

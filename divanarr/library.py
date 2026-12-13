@@ -57,3 +57,9 @@ class LibraryIndex:
     def has_episode(self, ids: ExternalIds, season: int, episode: int) -> bool:
         tokens = ids.tokens("show")
         return not tokens or any((t, season, episode) in self._episodes for t in tokens)
+
+    def has_tokens(self, kind: Literal["movie", "show"], tokens: Iterable[str]) -> bool:
+        """Whether any token is held; no tokens at all is never reported missing."""
+        tokens = frozenset(tokens)
+        held = self._movies if kind == "movie" else self._shows
+        return not tokens or not tokens.isdisjoint(held)

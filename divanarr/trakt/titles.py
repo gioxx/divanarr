@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from divanarr.keys import TitleIndex
+from divanarr.library import LibraryIndex
 from divanarr.models import ExternalIds, Play, WatchFact
 from divanarr.trakt.planner import TRACEARR_PREFIX, send_allowed
 from divanarr.web.text import fold
@@ -103,6 +104,11 @@ def list_titles(
 def sort_key(title: RuleTitle) -> tuple[str, str, str]:
     """The order of `list_titles`; a page continues strictly after the last row's key."""
     return (fold(title.title), title.kind, title.title_id)
+
+
+def filter_in_library(titles: list[RuleTitle], library: LibraryIndex) -> list[RuleTitle]:
+    """The titles a media server still holds; titles without tokens are kept."""
+    return [t for t in titles if library.has_tokens(t.kind, t.tokens)]
 
 
 def tokens_of(titles: list[RuleTitle], kind: str, title_id: str) -> frozenset[str] | None:
