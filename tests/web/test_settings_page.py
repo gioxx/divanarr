@@ -664,11 +664,16 @@ def test_no_oversized_radii_in_templates() -> None:
 
 
 def test_settings_language_buttons_have_accessible_names(seeded: TestClient) -> None:
-    body = seeded.get("/settings").text
-    for code, name in (("en", "English"), ("it", "Italiano")):
-        assert re.search(
-            rf'<button[^>]*name="lang" value="{code}" lang="{code}"[^>]*aria-label="{name}"', body
-        )
-    seeded.cookies.set("lang", "it")
-    body = seeded.get("/settings").text
-    assert 'aria-label="English"' in body and 'aria-label="Italiano"' in body
+    # The visible text is the accessible name (no aria-label to mismatch it).
+    for ui_lang in ("en", "it"):
+        seeded.cookies.set("lang", ui_lang)
+        body = seeded.get("/settings").text
+        for code, name in (("en", "English"), ("it", "Italiano")):
+            button = re.search(
+                rf'<button[^>]*name="lang" value="{code}" lang="{code}" class="segment"[^>]*>(.*?)</button>',
+                body, re.S,
+            )
+            assert button, (ui_lang, code)
+            assert "aria-label" not in button.group(0)
+            assert re.search(r"aria-pressed=\"(true|false)\"", button.group(0))
+            assert re.sub(r"<[^>]+>", "", button.group(1)).strip() == name

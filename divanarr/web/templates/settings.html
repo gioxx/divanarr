@@ -49,8 +49,8 @@
           <span id="lang-label" class="font-semibold">{{ t('lang.label') }}</span>
           <div role="group" aria-labelledby="lang-label" class="segmented">
             {%- for value in ("en", "it") %}
-            <button type="submit" name="lang" value="{{ value }}" lang="{{ value }}" aria-label="{{ t('lang.name.' ~ value) }}" class="segment"{% if lang == value %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}>
-              <span>{{ value }}</span>
+            <button type="submit" name="lang" value="{{ value }}" lang="{{ value }}" class="segment"{% if lang == value %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}>
+              <span>{{ t('lang.name.' ~ value) }}</span>
             </button>
             {%- endfor %}
           </div>

@@ -176,11 +176,18 @@ def test_wordmark_underscore_hidden(client: TestClient) -> None:
 
 
 def test_system_theme_follows_live_os_changes(client: TestClient) -> None:
+    # The follower lives in a static file (strict CSP: no inline scripts), loaded
+    # synchronously in <head> so it runs before first paint.
+    tag = re.compile(r'<script src="/static/js/theme\.js\?v=[^"]+"></script>')
     body = client.get("/_shell").text
-    assert 'addEventListener("change"' in body
-    assert "prefers-color-scheme: dark" in body
+    head = body[: body.index("</head>")]
+    assert tag.search(head)
+    assert head.index("theme.js") < head.index("app.css")
+    script = (_WEB / "static" / "js" / "theme.js").read_text()
+    assert 'addEventListener("change"' in script
+    assert "prefers-color-scheme: dark" in script
     client.cookies.set("theme", "dark")
-    assert 'addEventListener("change"' not in client.get("/_shell").text
+    assert "theme.js" not in client.get("/_shell").text
 
 
 def test_meta_description_is_localized(client: TestClient) -> None:

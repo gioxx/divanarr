@@ -28,15 +28,8 @@
   <meta name="description" content="{{ t('app.description') }}">
   <title>{% block title %}{{ t('app.title') }}{% endblock %}</title>
   {%- if theme == "system" %}
-  <script>
-    (function () {
-      var root = document.documentElement;
-      var query = window.matchMedia("(prefers-color-scheme: dark)");
-      var apply = function () { root.setAttribute("data-theme", query.matches ? "dark" : "light"); };
-      apply();
-      query.addEventListener("change", apply);
-    })();
-  </script>
+  {#- Synchronous on purpose: it must set data-theme before first paint. #}
+  <script src="/static/js/theme.js?v={{ version }}"></script>
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="{{ theme_colors.light }}">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="{{ theme_colors.dark }}">
   {%- else %}
@@ -46,6 +39,8 @@
   <link rel="preload" href="/static/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" type="image/svg+xml" href="/static/img/logo.svg">
   <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
+  {#- Strict CSP: no injected indicator <style>, no eval, no scripts in swapped HTML. #}
+  <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false}'>
   <script src="/static/js/htmx.min.js" defer></script>
   <script src="/static/js/app.js?v={{ version }}" defer></script>
 </head>

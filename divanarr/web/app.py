@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import Response
 
 from divanarr import __version__
 from divanarr.config import Settings
@@ -25,9 +26,21 @@ from divanarr.trakt.sync import TraktSyncer
 from divanarr.web import routes_all, routes_history, routes_misc, routes_settings, routes_trakt
 from divanarr.web.deps import rebuild_catalog
 from divanarr.web.origin import SameOriginMiddleware
+from divanarr.web.security import SecurityHeadersMiddleware
 
 logger = logging.getLogger("divanarr.web")
 STATIC_DIR = Path(__file__).parent / "static"
+# CSS/JS URLs carry ?v=<version>; fonts and images never change in place.
+STATIC_CACHE_CONTROL = "public, max-age=604800"
+
+
+class CachedStaticFiles(StaticFiles):
+    """`StaticFiles` with a one-week browser cache on every file it serves."""
+
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = STATIC_CACHE_CONTROL
+        return response
 
 
 async def _sync_trakt(app: FastAPI) -> None:
@@ -137,7 +150,9 @@ def create_app(
 
     app = FastAPI(title="Divanarr", version=__version__, lifespan=lifespan)
     app.add_middleware(SameOriginMiddleware)
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    # Added last so it wraps everything, the 403s of SameOriginMiddleware included.
+    app.add_middleware(SecurityHeadersMiddleware)
+    app.mount("/static", CachedStaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(routes_misc.router)
     app.include_router(routes_all.router)
     app.include_router(routes_history.router)

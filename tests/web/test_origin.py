@@ -43,6 +43,20 @@ def test_foreign_origin_is_rejected(client: TestClient) -> None:
     assert _post(client, {"Origin": "null"}).status_code == 403
 
 
+def test_plain_form_post_from_foreign_origin_is_rejected(client: TestClient) -> None:
+    response = client.post("/prefs", data=PREFS, follow_redirects=False,
+                           headers={"Origin": "https://evil.example.local"})
+    assert response.status_code == 403
+    assert "set-cookie" not in response.headers
+
+
+def test_plain_form_post_with_cross_site_fetch_metadata_is_rejected(client: TestClient) -> None:
+    response = client.post("/prefs", data=PREFS, follow_redirects=False,
+                           headers={"Sec-Fetch-Site": "cross-site"})
+    assert response.status_code == 403
+    assert "set-cookie" not in response.headers
+
+
 def test_safe_methods_are_never_blocked(client: TestClient) -> None:
     headers = {"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example.local"}
     assert client.get("/healthz", headers=headers).status_code == 200
