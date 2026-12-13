@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
@@ -194,6 +195,8 @@ def test_rule_control_markup(tclient: TestClient) -> None:
     page = tclient.get("/trakt/titles?q=matrix").text
     assert page.count("Default: send") == 1  # only dave is still on default
     assert "Activate to change the rule" not in page
+    hint = re.search(r'<span class="([^"]*)">Default: send', page).group(1)
+    assert "font-mono" not in hint and "mono-meta" not in hint
 
 
 def test_rule_missing_or_invalid_state_is_400(tclient: TestClient) -> None:
@@ -238,6 +241,13 @@ def test_titles_filters_inline_desktop_and_summary_badge(tclient: TestClient) ->
     form = form[: form.index("</form>")]
     assert 'name="q"' in form and '<details class="disclosure filters' in form
     assert 'class="filter-badge"' not in page
+    # no JS: the summary must stay reachable from md up (only app.js hides it)
+    summary = re.search(r'<summary class="([^"]*)"', page).group(1)
+    assert "hidden" not in summary.split()
+    assert not any(c.endswith(":hidden") for c in summary.split())
+    css = (Path(__file__).parents[2] / "divanarr/web/static/css/input.css").read_text()
+    toggle = css[css.index(".filter-toggle {"):].split("}")[0]
+    assert "hidden" not in toggle
     active = tclient.get("/trakt/titles?type=movie&filter=unassigned").text
     assert re.search(r'class="filter-badge">2<', active)
 

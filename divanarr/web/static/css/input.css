@@ -387,7 +387,11 @@
     @apply bg-surface-2 text-text ring-1 ring-inset ring-border hover:text-text;
   }
   .filter-toggle {
-    @apply relative flex h-12 w-12 shrink-0 cursor-pointer list-none items-center justify-center rounded-md border border-border bg-surface text-text md:hidden;
+    @apply absolute right-0 top-0.5 flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-md border border-border bg-surface text-text;
+  }
+  /* The toggle sits beside the search; the script hides it from md, so the box then takes the full row. */
+  .search-row:has(.filters[data-inline]) > .search-box {
+    margin-right: 0;
   }
   .filter-toggle::-webkit-details-marker {
     display: none;

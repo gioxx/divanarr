@@ -3,7 +3,7 @@
 {% from "_illustrations.html" import illustration %}
 {% block title %}{{ t('trakt.titles.title') }} · {{ t('app.title') }}{% endblock %}
 {%- macro select(id, name, label, options, current) %}
-<div class="min-w-0 2xl:w-40">
+<div class="min-w-0 lg:w-28 xl:w-32">
   <label for="{{ id }}" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted">{{ label }}</label>
   <div class="select-box">
     <select id="{{ id }}" name="{{ name }}" class="select-input">
@@ -22,18 +22,18 @@
 
 <form method="get" action="/trakt/titles" role="search" class="search-row relative flex-wrap items-end">
   <label for="q" class="sr-only">{{ t('trakt.titles.search.label') }}</label>
-  <div class="search-box">
+  <div class="search-box mr-[3.25rem]">
     <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted">{{ icon("search") }}</span>
     <input type="search" id="q" name="q" value="{{ q }}" autocomplete="off" enterkeyhint="search"
-           placeholder="{{ t('trakt.titles.search.placeholder') }}" class="search-input md:min-w-64">
+           placeholder="{{ t('trakt.titles.search.placeholder') }}" class="search-input">
   </div>
-  <details class="disclosure filters md:w-full 2xl:w-auto" data-inline-md{% if active %} open{% endif %}>
+  <details class="disclosure filters w-full lg:w-auto" data-inline-md{% if active %} open{% endif %}>
     <summary class="filter-toggle">
       {{ icon("filter", "h-5 w-5") }}
       <span class="sr-only">{{ t('trakt.titles.filters') }}</span>
       {%- if active %}<span class="filter-badge">{{ active }}</span>{% endif %}
     </summary>
-    <div class="absolute inset-x-0 top-full z-20 mt-2 grid grid-cols-1 gap-3 rounded-md border border-border bg-surface p-3 shadow-lg sm:grid-cols-2 md:static md:mt-0 md:grid-cols-4 md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none 2xl:flex 2xl:items-end 2xl:gap-2">
+    <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-4 lg:mt-0 lg:flex lg:items-end lg:gap-2">
       {{ select("f-type", "type", t('trakt.titles.type'),
                 [("all", t('trakt.titles.type.all')), ("movie", t('trakt.titles.type.movie')), ("show", t('trakt.titles.type.show'))], kind) }}
       {{ select("f-filter", "filter", t('trakt.titles.filter'),
@@ -42,9 +42,9 @@
                 [("", t('trakt.titles.account.all'))] + account_options, account_id or "") }}
       {{ select("f-letter", "letter", t('trakt.titles.letter'),
                 [("", t('trakt.titles.letter.all'))] + letter_options, letter) }}
-      <div class="flex gap-2 sm:col-span-2 md:col-span-4 2xl:col-span-1">
-        <button type="submit" class="btn-primary">{{ t('trakt.titles.apply') }}</button>
-        <a href="/trakt/titles" class="btn-secondary">{{ t('trakt.titles.reset') }}</a>
+      <div class="flex gap-2 sm:col-span-2 md:col-span-4 lg:col-span-1">
+        <button type="submit" class="btn-primary lg:px-3">{{ t('trakt.titles.apply') }}</button>
+        <a href="/trakt/titles" class="btn-secondary lg:hidden xl:inline-flex">{{ t('trakt.titles.reset') }}</a>
       </div>
     </div>
   </details>

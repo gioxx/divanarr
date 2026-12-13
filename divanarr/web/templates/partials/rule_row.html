@@ -22,7 +22,7 @@
         {%- endfor %}
       </div>
       {%- if c.state == 'default' %}
-      <span class="mono-meta">{{ t('trakt.rule.default_send') if c.sends else t('trakt.rule.default_block') }}</span>
+      <span class="text-[11px] text-muted sm:text-xs">{{ t('trakt.rule.default_send') if c.sends else t('trakt.rule.default_block') }}</span>
       {%- endif %}
     </form>
     {%- endfor %}
