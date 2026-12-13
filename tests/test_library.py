@@ -66,3 +66,15 @@ def test_replace_library_roundtrip_and_sources(repo: Repo):
     assert _movie(tmdb=1) in items
     assert _episode(1, 1, tvdb=5) in items
     assert _movie(tmdb=2) not in items
+
+
+def test_index_season_and_episode_by_tokens():
+    index = LibraryIndex.from_items([_episode(1, 2, tvdb=5)])
+    group = ExternalIds(tvdb=5, imdb="tt9").tokens("show")
+    assert index.has_season_tokens(group, 1)
+    assert not index.has_season_tokens(group, 2)
+    assert index.has_episode_tokens(group, 1, 2)
+    assert not index.has_episode_tokens(group, 1, 1)
+    assert not index.has_episode_tokens(ExternalIds(imdb="tt9").tokens("show"), 1, 2)
+    assert index.has_season_tokens(set(), 9)
+    assert index.has_episode_tokens(set(), 9, 9)

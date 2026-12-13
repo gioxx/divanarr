@@ -35,6 +35,7 @@ class LibraryIndex:
                 continue
             tokens = item.ids.tokens("show")
             index._shows |= tokens
+            # Episodes without a season or episode number skip the season and episode sets.
             for token in tokens:
                 if item.season is not None:
                     index._seasons.add((token, item.season))
@@ -63,3 +64,13 @@ class LibraryIndex:
         tokens = frozenset(tokens)
         held = self._movies if kind == "movie" else self._shows
         return not tokens or not tokens.isdisjoint(held)
+
+    def has_season_tokens(self, tokens: Iterable[str], season: int) -> bool:
+        """Whether any show token holds the season; no tokens is never reported missing."""
+        tokens = frozenset(tokens)
+        return not tokens or any((t, season) in self._seasons for t in tokens)
+
+    def has_episode_tokens(self, tokens: Iterable[str], season: int, episode: int) -> bool:
+        """Whether any show token holds the episode; no tokens is never reported missing."""
+        tokens = frozenset(tokens)
+        return not tokens or any((t, season, episode) in self._episodes for t in tokens)

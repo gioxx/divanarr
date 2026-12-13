@@ -224,3 +224,80 @@ def test_library_is_none_until_every_library_source_has_an_inventory(repo):
     repo.replace_library("jellyfin", [LibraryItem("movie", ExternalIds(tmdb=1))], NOW)
     assert build_catalog(repo, people, library_sources=["jellyfin"]).library is not None
     assert build_catalog(repo, people, library_sources=["jellyfin", "plex"]).library is None
+
+
+def test_library_matches_episodes_on_the_whole_show_group(repo):
+    from divanarr.library import LibraryItem
+
+    people, ids = _setup(repo)
+    # Alice's fact links tvdb and imdb; Carol's fact carries only tmdb and imdb.
+    repo.replace_facts(
+        "jf-alice", [_ep("jf-alice", "Show", ExternalIds(tvdb=7, imdb="tt0000007"), 1, 1, _t(1))]
+    )
+    repo.replace_facts(
+        "tr-carol", [_ep("tr-carol", "Show", ExternalIds(tmdb=99, imdb="tt0000007"), 1, 2, _t(2))]
+    )
+    # The library knows the show only by tvdb, and holds both episodes.
+    repo.replace_library(
+        "jellyfin",
+        [
+            LibraryItem("episode", ExternalIds(tvdb=7), 1, 1),
+            LibraryItem("episode", ExternalIds(tvdb=7), 1, 2),
+        ],
+        NOW,
+    )
+    catalog = build_catalog(repo, people, library_sources=["jellyfin"])
+    carol = ids["carol"]
+    history = catalog.history(carol, in_library_only=True)
+    assert [i.title for i in history] == ["Show"]
+    episodes = catalog.show_episodes(carol, history[0].title_id, in_library_only=True)
+    assert [(e.season, e.episode) for e in episodes] == [(1, 2)]
+
+
+def test_library_matches_seasons_on_season_info_tokens(repo):
+    from divanarr.library import LibraryItem
+
+    people, ids = _setup(repo)
+    # The facts carry only tmdb; the season info links tmdb to tvdb.
+    repo.replace_facts("jf-alice", [_ep("jf-alice", "Show", ExternalIds(tmdb=99), 1, 1, _t(1))])
+    repo.replace_facts("plex-bob", [_ep("plex-bob", "Show", ExternalIds(tmdb=99), 1, 1, _t(2))])
+    repo.replace_seasons(
+        "jellyfin", [_season("Show", ExternalIds(tmdb=99, tvdb=7), 1, 1, "jellyfin")]
+    )
+    repo.replace_library("jellyfin", [LibraryItem("episode", ExternalIds(tvdb=7), 1, 1)], NOW)
+    catalog = build_catalog(repo, people, library_sources=["jellyfin"])
+    both = [ids["alice"], ids["bob"]]
+    assert [r.season for r in catalog.seasons_complete_for_all(both, in_library_only=True)] == [1]
+    assert [i.title for i in catalog.history(ids["alice"], in_library_only=True)] == ["Show"]
+
+
+def test_library_matches_movies_on_the_whole_group(repo):
+    from divanarr.library import LibraryItem
+
+    people, ids = _setup(repo)
+    repo.replace_facts("jf-alice", [_movie("jf-alice", "Film", ExternalIds(tmdb=5, imdb="tt5"))])
+    repo.replace_facts("plex-bob", [_movie("plex-bob", "Film", ExternalIds(imdb="tt5"))])
+    repo.replace_library("jellyfin", [LibraryItem("movie", ExternalIds(tmdb=5))], NOW)
+    catalog = build_catalog(repo, people, library_sources=["jellyfin"])
+    assert [i.title for i in catalog.history(ids["bob"], in_library_only=True)] == ["Film"]
+
+
+def test_season_disappears_when_none_of_its_episodes_is_in_the_library(repo):
+    from divanarr.library import LibraryItem
+
+    people, ids = _setup(repo)
+    show = ExternalIds(tvdb=7)
+    for account in ("jf-alice", "plex-bob"):
+        repo.replace_facts(
+            account,
+            [_ep(account, "Show", show, 1, 1, _t(1)), _ep(account, "Show", show, 2, 1, _t(2))],
+        )
+    repo.replace_seasons(
+        "jellyfin",
+        [_season("Show", show, 1, 1, "jellyfin"), _season("Show", show, 2, 1, "jellyfin")],
+    )
+    repo.replace_library("jellyfin", [LibraryItem("episode", show, 2, 1)], NOW)
+    catalog = build_catalog(repo, people, library_sources=["jellyfin"])
+    both = [ids["alice"], ids["bob"]]
+    assert [r.season for r in catalog.seasons_complete_for_all(both)] == [2, 1]
+    assert [r.season for r in catalog.seasons_complete_for_all(both, in_library_only=True)] == [2]

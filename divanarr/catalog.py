@@ -114,6 +114,8 @@ class Catalog:
         without_ids: list[tuple[str, str]],
         built_at: datetime,
         library: LibraryIndex | None = None,
+        movie_tokens: dict[str, frozenset[str]] | None = None,
+        show_tokens: dict[str, frozenset[str]] | None = None,
     ) -> None:
         self._person_ids = person_ids
         self._movies = movies
@@ -126,6 +128,9 @@ class Catalog:
         self._without_ids = without_ids
         self.built_at = built_at
         self.library = library
+        # Every id token known for a title group, so the library matches on the whole group.
+        self._movie_tokens = movie_tokens or {}
+        self._show_tokens = show_tokens or {}
 
     def people_without_facts(self, person_ids: list[int]) -> list[int]:
         return sorted({p for p in person_ids if not self._people_facts.get(p)})
@@ -136,32 +141,27 @@ class Catalog:
             return None
         return selected
 
-    def _movie_present(self, by_person: dict[int, list[_F]]) -> bool:
+    def _movie_present(self, title_id: str) -> bool:
         assert self.library is not None
-        return any(
-            self.library.has_movie(f.fact.ids) for facts in by_person.values() for f in facts
-        )
+        return self.library.has_tokens("movie", self._movie_tokens.get(title_id, ()))
 
     def _show_present(self, show_id: str) -> bool:
         assert self.library is not None
-        return any(self.library.has_show(f.fact.ids) for f in self._show_facts[show_id])
+        return self.library.has_tokens("show", self._show_tokens.get(show_id, ()))
 
-    def _season_present(self, show_id: str, season: int, info: SeasonInfo) -> bool:
+    def _season_present(self, show_id: str, season: int) -> bool:
         assert self.library is not None
-        if self.library.has_season(info.show_ids, season):
-            return True
-        return any(
-            self.library.has_season(f.fact.ids, season) for f in self._show_facts[show_id]
-        )
+        return self.library.has_season_tokens(self._show_tokens.get(show_id, ()), season)
 
     def _episodes_present(
-        self, eps: dict[tuple[int, int], list[_F]]
+        self, show_id: str, eps: dict[tuple[int, int], list[_F]]
     ) -> dict[tuple[int, int], list[_F]]:
         assert self.library is not None
+        tokens = self._show_tokens.get(show_id, frozenset())
         return {
             (season, episode): facts
             for (season, episode), facts in eps.items()
-            if any(self.library.has_episode(f.fact.ids, season, episode) for f in facts)
+            if self.library.has_episode_tokens(tokens, season, episode)
         }
 
     def movies_watched_by_all(
@@ -175,7 +175,7 @@ class Catalog:
         for title_id, by_person in self._movies.items():
             if not selected <= by_person.keys():
                 continue
-            if filtering and not self._movie_present(by_person):
+            if filtering and not self._movie_present(title_id):
                 continue
             all_facts = [f for facts in by_person.values() for f in facts]
             chosen = _best(all_facts)
@@ -209,7 +209,7 @@ class Catalog:
         for (show_id, season), info in self._seasons.items():
             if season <= 0 or info.episode_count <= 0:
                 continue
-            if filtering and not self._season_present(show_id, season, info):
+            if filtering and not self._season_present(show_id, season):
                 continue
             per_person: list[dict[tuple[int, int], list[_F]]] = []
             complete = True
@@ -258,7 +258,7 @@ class Catalog:
             if person_id in by_person
         }
         for tid, mine in movies_by_id.items():
-            if filtering and not self._movie_present(self._movies[tid]):
+            if filtering and not self._movie_present(tid):
                 continue
             everyone = [f for facts in self._movies[tid].values() for f in facts]
             chosen = _best(everyone)
@@ -291,7 +291,7 @@ class Catalog:
             if filtering:
                 if not self._show_present(show_id):
                     continue
-                eps = self._episodes_present(eps)
+                eps = self._episodes_present(show_id, eps)
                 if not eps:
                     continue
             mine = [f for facts in eps.values() for f in facts]
@@ -329,7 +329,7 @@ class Catalog:
     ) -> list[EpisodeRow]:
         eps = self._shows.get(person_id, {}).get(show_title_id, {})
         if in_library_only and self.library is not None:
-            eps = self._episodes_present(eps)
+            eps = self._episodes_present(show_title_id, eps)
         rows = [
             EpisodeRow(
                 season=season,
@@ -417,6 +417,21 @@ def build_catalog(
         tid = show_index.title_id(info.show_ids, "show")
         if tid is not None:
             by_key[(tid, info.season)].append(info)
+    movie_tokens = {
+        tid: frozenset().union(
+            *(f.fact.ids.tokens("movie") for facts in by_person.values() for f in facts)
+        )
+        for tid, by_person in movies.items()
+    }
+    show_token_sets: dict[str, set[str]] = defaultdict(set)
+    for tid, group in show_facts.items():
+        for f in group:
+            show_token_sets[tid] |= f.fact.ids.tokens("show")
+    for (tid, _), infos in by_key.items():
+        for info in infos:
+            show_token_sets[tid] |= info.show_ids.tokens("show")
+    show_tokens = {tid: frozenset(tokens) for tid, tokens in show_token_sets.items()}
+
     seasons: dict[tuple[str, int], SeasonInfo] = {}
     for key, infos in by_key.items():
         direct = [i for i in infos if i.source in _DIRECT]
@@ -437,4 +452,6 @@ def build_catalog(
         without_ids=sorted(without),
         built_at=datetime.now(timezone.utc),
         library=None if library_items is None else LibraryIndex.from_items(library_items),
+        movie_tokens=movie_tokens,
+        show_tokens=show_tokens,
     )
