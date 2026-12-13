@@ -27,6 +27,7 @@ from divanarr.trakt.store import TokenKeeper, TraktStore
 from divanarr.trakt.sync import TraktSyncer
 from divanarr.web import routes_all, routes_history, routes_misc, routes_settings, routes_trakt
 from divanarr.web.deps import rebuild_catalog
+from divanarr.web.hosts import IPHostOnlyMiddleware
 from divanarr.web.origin import SameOriginMiddleware
 from divanarr.web.security import SecurityHeadersMiddleware, server_error_handler
 
@@ -161,6 +162,13 @@ def create_app(
             allowed_hosts=[*settings.allowed_hosts, "localhost", "127.0.0.1"],
             www_redirect=False,
         )
+    else:
+        # The safe default: IP literals and localhost only, so a rebound name never gets in.
+        logger.info(
+            "ALLOWED_HOSTS is empty: answering only IP addresses and localhost. "
+            "To reach Divanarr by name, list the name in ALLOWED_HOSTS."
+        )
+        app.add_middleware(IPHostOnlyMiddleware)
     # Added last so it wraps everything, the 403s of SameOriginMiddleware included.
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_exception_handler(Exception, server_error_handler)

@@ -21,4 +21,6 @@ def settings(tmp_path: Path) -> Settings:
         poster_max_height=500,
         poster_cache_ttl_hours=72,
         port=8090,
+        # TestClient sends Host: testserver, which the empty default would refuse.
+        allowed_hosts=("testserver",),
     )

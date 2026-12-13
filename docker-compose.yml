@@ -16,6 +16,9 @@ services:
       # PLEX_TOKEN: your-plex-admin-token
       # TRACEARR_URL: https://your-tracearr
       # TRACEARR_APIKEY: your-tracearr-api-key
+      # Host names Divanarr answers to (comma-separated). Empty answers only
+      # IP addresses and localhost; list the name you use behind a reverse proxy.
+      # ALLOWED_HOSTS: divanarr.example.local
       # Optional tuning (defaults shown).
       # REFRESH_MINUTES: 30
       # WATCH_THRESHOLD: 0.95

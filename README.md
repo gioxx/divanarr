@@ -48,7 +48,7 @@ All configuration is through environment variables.
 | `MIRROR_WINDOW_HOURS` | `24` | Window in hours for matching plays across servers; must be 0 or more. |
 | `TRAKT_EVENTS` | `true` | Listen to Tracearr events to refresh early after a stream stops. |
 | `PORT` | `8090` | HTTP port. |
-| `ALLOWED_HOSTS` | | Comma-separated host names the app answers to, e.g. `divanarr.example.local,192.0.2.10`. Bare names only, no scheme or port. Requests for any other host get a 400, which blocks DNS rebinding. `localhost` and `127.0.0.1` stay allowed for the healthcheck. Empty accepts any host. |
+| `ALLOWED_HOSTS` | | Comma-separated host names the app answers to, e.g. `divanarr.example.local,192.0.2.10`. Bare names only, no scheme or port. Requests for any other host get a 400, which blocks DNS rebinding. `localhost` and `127.0.0.1` stay allowed for the healthcheck. Empty (the default) answers only IP addresses (IPv4, or IPv6 in brackets, any port) and `localhost`: set it as soon as you reach Divanarr by a name, such as through a reverse proxy. |
 
 At least one source (URL plus key or token) must be configured, otherwise the app refuses to start.
 
@@ -114,6 +114,8 @@ Settings → Maintenance downloads a backup of the database and restores one. Th
 ## Security
 
 Divanarr has a single admin user and no login of its own. Put access control in front of it (for example Cloudflare Zero Trust or an authenticating reverse proxy) and do not expose it directly to the internet.
+
+Divanarr answers only the host names it knows, against DNS rebinding (a web page making your browser talk to Divanarr under the attacker's own domain). With `ALLOWED_HOSTS` empty it answers only IP addresses and `localhost`, and logs this at startup; a request for any name gets a 400. To reach it by name, for example `divanarr.example.local` behind a reverse proxy, list that name in `ALLOWED_HOSTS`.
 
 ## Local development
 

@@ -46,5 +46,46 @@ def test_loopback_stays_allowed_for_the_container_healthcheck(hclient: TestClien
         assert hclient.get("/healthz", headers={"host": host}).status_code == 200
 
 
-def test_empty_list_accepts_any_host(client: TestClient) -> None:
-    assert client.get("/healthz", headers={"host": "anything.example.com"}).status_code == 200
+@pytest.fixture
+def dclient(settings: Settings) -> Iterator[TestClient]:
+    """The default: ALLOWED_HOSTS empty."""
+    app = create_app(replace(settings, allowed_hosts=()), sources=[], start_background=False)
+    with TestClient(app, base_url="http://192.0.2.10:8090") as c:
+        yield c
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "192.0.2.10:8090", "192.0.2.10", "[2001:db8::1]:8090", "[2001:db8::1]",
+        "localhost", "localhost:8090", "LOCALHOST", "127.0.0.1", "127.0.0.1:8090", "[::1]:8090",
+    ],
+)
+def test_empty_list_accepts_ip_literals_and_localhost(dclient: TestClient, host: str) -> None:
+    assert dclient.get("/healthz", headers={"host": host}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "evil.example", "evil.example:8090", "divanarr.example.local", "2001:db8::1",
+        "[2001:db8::1]:x", "[evil.example]", "192.0.2.10:", "192.0.2.10:80:80", "0x7f.1",
+        "192.0.2.10.evil.example", "", "[2001:db8::1]extra",
+    ],
+)
+def test_empty_list_rejects_names(dclient: TestClient, host: str) -> None:
+    r = dclient.get("/settings", headers={"host": host})
+    assert r.status_code == 400
+    assert r.headers["x-frame-options"] == "DENY"
+
+
+def test_empty_list_serves_pages_on_an_ip(dclient: TestClient) -> None:
+    assert dclient.get("/settings").status_code == 200
+
+
+def test_empty_list_logs_the_default_at_startup(settings: Settings, caplog) -> None:
+    import logging
+
+    caplog.set_level(logging.INFO, logger="divanarr.web")
+    create_app(replace(settings, allowed_hosts=()), sources=[], start_background=False)
+    assert "ALLOWED_HOSTS" in caplog.text and "IP" in caplog.text

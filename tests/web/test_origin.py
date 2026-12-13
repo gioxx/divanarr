@@ -21,14 +21,27 @@ def test_same_origin_passes(client: TestClient) -> None:
     assert _post(client, {"Sec-Fetch-Site": "none"}).status_code == 204
 
 
-def test_same_origin_with_default_or_explicit_port_passes(client: TestClient) -> None:
-    assert _post(client, {"Origin": "http://testserver:80"}).status_code == 204
-    headers = {"Host": "divanarr.example.local:8090", "Origin": "http://divanarr.example.local:8090"}
-    assert _post(client, headers).status_code == 204
-    headers = {"Host": "divanarr.example.local", "Origin": "https://divanarr.example.local"}
-    assert _post(client, headers).status_code == 204
-    headers = {"Host": "[::1]:8090", "Origin": "http://[::1]:8090"}
-    assert _post(client, headers).status_code == 204
+def _client_for(settings, hosts: tuple[str, ...]) -> TestClient:
+    from dataclasses import replace
+
+    from divanarr.web.app import create_app
+
+    app = create_app(replace(settings, allowed_hosts=hosts), sources=[], start_background=False)
+    return TestClient(app)
+
+
+def test_same_origin_with_default_or_explicit_port_passes(settings) -> None:
+    with _client_for(settings, ("testserver", "divanarr.example.local")) as named:
+        assert _post(named, {"Origin": "http://testserver:80"}).status_code == 204
+        headers = {"Host": "divanarr.example.local:8090", "Origin": "http://divanarr.example.local:8090"}
+        assert _post(named, headers).status_code == 204
+        headers = {"Host": "divanarr.example.local", "Origin": "https://divanarr.example.local"}
+        assert _post(named, headers).status_code == 204
+    with _client_for(settings, ()) as by_ip:  # the default: IP literals and localhost
+        headers = {"Host": "[::1]:8090", "Origin": "http://[::1]:8090"}
+        assert _post(by_ip, headers).status_code == 204
+        headers = {"Host": "192.0.2.10:8090", "Origin": "http://192.0.2.10:8090"}
+        assert _post(by_ip, headers).status_code == 204
 
 
 def test_cross_site_fetch_metadata_is_rejected(client: TestClient) -> None:
