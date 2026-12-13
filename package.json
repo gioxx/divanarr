@@ -7,6 +7,6 @@
     "watch:css": "tailwindcss -c tailwind.config.js -i divanarr/web/static/css/input.css -o divanarr/web/static/css/app.css --watch"
   },
   "devDependencies": {
-    "tailwindcss": "3.4.17"
+    "tailwindcss": "4.3.5"
   }
 }
