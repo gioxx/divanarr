@@ -66,7 +66,7 @@ def test_trakt_page_lists_accounts_with_last_run(tclient: TestClient) -> None:
     body = tclient.get("/trakt").text
     assert "carol" in body and "dave" in body
     assert "3 movies" in body and "5 episodes" in body
-    assert "auth:401" in body
+    assert "Trakt refused the login: reconnect the account" in body and "auth:401" not in body
     assert f'action="/trakt/{acc}/sync"' in body
     assert f'href="/trakt/{acc}"' in body
     assert 'action="/trakt/sync"' in body

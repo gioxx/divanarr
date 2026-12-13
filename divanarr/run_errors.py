@@ -41,15 +41,53 @@ def safe_error(exc: BaseException) -> str:
     return _URL_RE.sub("<url>", str(exc))[:MAX_LENGTH]
 
 
+_LEGACY_HTTP_RE = re.compile(r"HTTP (\d{3})")
+
+
+def _legacy(raw: str) -> str | None:
+    """The code for a row stored by an earlier development build, or None."""
+    if raw == "timeout":
+        return TIMEOUT
+    if match := _LEGACY_HTTP_RE.fullmatch(raw):
+        return f"{PREFIX}http:{match.group(1)}"
+    cls = getattr(httpx, raw, None) if raw.isidentifier() else None
+    if isinstance(cls, type) and issubclass(cls, httpx.HTTPError):
+        if issubclass(cls, httpx.TimeoutException):
+            return TIMEOUT
+        return UNREACHABLE if issubclass(cls, httpx.ConnectError) else NETWORK
+    return None
+
+
 def describe(lang: str, raw: str | None) -> str:
     """The text a page shows for a stored error, in `lang`."""
     if not raw:
         return ""
     if not raw.startswith(PREFIX):
-        return raw
+        legacy = _legacy(raw)
+        if legacy is None:
+            return raw
+        raw = legacy
     if raw in _SIMPLE:
         return i18n.t(lang, f"run.error.{_SIMPLE[raw]}")
     status = raw.removeprefix(f"{PREFIX}http:")
     if status != raw and status.isascii() and status.isdigit():
         return i18n.t(lang, "run.error.http", code=status)
     return i18n.t(lang, "run.error.hidden")
+
+
+def describe_trakt(lang: str, raw: str | None) -> str:
+    """The text a page shows for a Trakt run error (`kind:status`, or `reconnect`)."""
+    if not raw:
+        return ""
+    if raw == "reconnect":
+        return i18n.t(lang, "trakt.error.reconnect")
+    kind, sep, status = raw.partition(":")
+    if not sep:
+        return raw
+    if kind in ("auth", "network", "internal"):
+        return i18n.t(lang, f"trakt.error.{kind}")
+    if kind == "rate" or status == "429":
+        return i18n.t(lang, "trakt.error.rate")
+    if kind in ("server", "bad_request") and status.isascii() and status.isdigit():
+        return i18n.t(lang, "trakt.error.http", code=status)
+    return raw

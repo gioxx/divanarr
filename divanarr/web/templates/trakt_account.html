@@ -46,12 +46,12 @@
             <span class="inline-flex items-center gap-1 text-ok">{{ icon("check", "h-4 w-4 shrink-0") }}<span class="text-text">{{ t('trakt.runs.ok') }}</span></span>
             {%- else %}
             <details class="cell-popover" data-align="start">
-              <summary class="cell-popover-summary text-danger" title="{{ r.error }}">
-                {{ icon("alert", "h-4 w-4 shrink-0") }}<span class="font-semibold">{{ t('trakt.runs.failed') }}</span><span class="sr-only">{{ r.error }}</span>
+              <summary class="cell-popover-summary text-danger" title="{{ trakt_error(r.error) }}">
+                {{ icon("alert", "h-4 w-4 shrink-0") }}<span class="font-semibold">{{ t('trakt.runs.failed') }}</span><span class="sr-only">{{ trakt_error(r.error) }}</span>
                 <span class="cell-popover-caret">{{ icon("back", "h-3 w-3 -rotate-90") }}</span>
               </summary>
               <div class="cell-popover-panel">
-                <p class="break-words font-sans text-sm text-danger">{{ r.error }}</p>
+                <p class="break-words font-sans text-sm text-danger">{{ trakt_error(r.error) }}</p>
               </div>
             </details>
             {%- endif %}

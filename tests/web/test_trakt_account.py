@@ -89,7 +89,7 @@ def test_account_page_shows_runs_and_skipped_reasons(tclient: TestClient) -> Non
     assert "carol" in body
     assert re.search(r'<td class="num">3</td>\s*<td class="num">5</td>\s*<td class="num">\s*<details', body)
     assert re.search(r'<span class="tabular-nums">4</span>', body)
-    assert "auth:401" in body
+    assert "Trakt refused the login: reconnect the account" in body and "auth:401" not in body
     assert "Zodiac" in body and "Alien" in body and "Mystery" in body
     assert "&lt;b&gt;Tricky&lt;/b&gt;" in body and "<b>Tricky</b>" not in body
     # grouped by reason: the two rule skips sit under one heading with their count
@@ -568,11 +568,39 @@ def test_sync_now_for_an_account_waiting_for_reconnect_explains(tclient: TestCli
     assert htmx.headers.get("HX-Redirect") == f"/trakt/{acc}"
 
 
-def test_card_swaps_sync_for_reconnect_while_tokens_are_missing(tclient: TestClient) -> None:
+def test_card_swaps_sync_for_details_while_tokens_are_missing(tclient: TestClient) -> None:
     _seed(tclient)
     acc = _waiting_for_reconnect(tclient)
     body = tclient.get("/trakt").text
     card = body[body.index(f'href="/trakt/{acc}"'):]
     assert f'action="/trakt/{acc}/sync"' not in card
-    assert 'aria-label="Reconnect carol to Trakt"' in card
-    assert 'class="card-action"' in card
+    # One Reconnect button per view: the notice's. The action slot links to the account page.
+    assert card.count('hx-post="/trakt/connect"') == 1
+    assert card.count('aria-label="Reconnect carol to Trakt"') == 1
+    assert 'aria-label="Open the account page of carol"' in card
+    assert 'title="Details"' in card
+
+
+def test_account_page_has_one_reconnect_button(tclient: TestClient) -> None:
+    _seed(tclient)
+    acc = _waiting_for_reconnect(tclient)
+    page = tclient.get(f"/trakt/{acc}").text
+    assert page.count('hx-post="/trakt/connect"') == 1
+    assert "Reconnect this account first" in page
+    panel = tclient.post(f"/trakt/{acc}/backlog/preview", headers=HX).text
+    assert "Reconnect this account first" in panel
+    assert 'hx-post="/trakt/connect"' not in panel
+
+
+def test_run_errors_render_as_friendly_text(tclient: TestClient) -> None:
+    _seed(tclient)
+    acc = _pending(tclient)
+    store = tclient.app.state.trakt_store
+    store.record_run(acc, False, 0, 0, "[]", "auth:401")
+    page = tclient.get(f"/trakt/{acc}").text
+    assert "Trakt refused the login: reconnect the account" in page
+    assert "auth:401" not in page
+    card = tclient.get("/trakt").text
+    assert "Trakt refused the login: reconnect the account" in card and "auth:401" not in card
+    tclient.cookies.set("lang", "it")
+    assert "Trakt ha rifiutato l&#39;accesso" in tclient.get(f"/trakt/{acc}").text

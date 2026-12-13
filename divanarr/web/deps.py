@@ -100,6 +100,7 @@ def render(
         "fnum": partial(i18n.format_number, current_lang),
         "ago": partial(i18n.relative_time, current_lang),
         "run_error": partial(run_errors.describe, current_lang),
+        "trakt_error": partial(run_errors.describe_trakt, current_lang),
         "lang": current_lang,
         "theme": current_theme,
         "next_theme": next_theme(current_theme),

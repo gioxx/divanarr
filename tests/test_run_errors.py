@@ -60,3 +60,52 @@ def test_migration_hides_old_errors_with_urls(tmp_path: Path) -> None:
     rows = dict(conn.execute("SELECT source, error FROM refresh_runs").fetchall())
     assert rows == {"plex": "code:hidden", "jellyfin": "unknown Jellyfin account 7", "tracearr": None}
     conn.close()
+
+
+@pytest.mark.parametrize(
+    "raw, en, it",
+    [
+        ("ConnectError", "unreachable", "non raggiungibile"),
+        ("timeout", "timed out", "tempo scaduto"),
+        ("ReadTimeout", "timed out", "tempo scaduto"),
+        ("RemoteProtocolError", "network error", "errore di rete"),
+        ("HTTP 502", "HTTP 502 response", "risposta HTTP 502"),
+    ],
+)
+def test_describe_maps_the_previous_dev_format(raw, en, it) -> None:
+    assert describe("en", raw) == en
+    assert describe("it", raw) == it
+
+
+@pytest.mark.parametrize(
+    "raw, en, it",
+    [
+        ("auth:401", "Trakt refused the login: reconnect the account",
+         "Trakt ha rifiutato l'accesso: ricollega l'account"),
+        ("auth:None", "Trakt refused the login: reconnect the account",
+         "Trakt ha rifiutato l'accesso: ricollega l'account"),
+        ("network:None", "Trakt unreachable", "Trakt non raggiungibile"),
+        ("rate:429", "Trakt is limiting requests: it will be retried",
+         "Trakt sta limitando le richieste: si riproverà"),
+        ("server:502", "Trakt HTTP 502 response", "risposta HTTP 502 da Trakt"),
+        ("bad_request:422", "Trakt HTTP 422 response", "risposta HTTP 422 da Trakt"),
+        ("internal:None", "unexpected error (details in the server log)",
+         "errore imprevisto (dettagli nel log del server)"),
+        ("reconnect", "waiting for reconnect", "in attesa di essere ricollegato"),
+        ("something:else", "something:else", "something:else"),
+        ("server:None", "server:None", "server:None"),
+        (None, "", ""),
+    ],
+)
+def test_describe_trakt_translates_sync_errors(raw, en, it) -> None:
+    from divanarr.run_errors import describe_trakt
+
+    assert describe_trakt("en", raw) == en
+    assert describe_trakt("it", raw) == it
+
+
+def test_trakt_error_keys_exist_in_both_languages() -> None:
+    root = Path(__file__).parent.parent / "divanarr" / "locales"
+    en = {k for k in json.loads((root / "en.json").read_text()) if k.startswith("trakt.error.")}
+    it = {k for k in json.loads((root / "it.json").read_text()) if k.startswith("trakt.error.")}
+    assert en == it and len(en) == 6

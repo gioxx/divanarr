@@ -7,10 +7,9 @@
     <div class="card-actions">
       <a href="/trakt/{{ a.id }}" class="card-action" aria-label="{{ t('trakt.account.settings_for', user=a.username) }}" title="{{ t('trakt.account.settings') }}">{{ icon("settings", "h-[18px] w-[18px] shrink-0") }}<span class="card-action-label">{{ t('trakt.account.settings') }}</span></a>
       {%- if a.needs_reconnect %}
-      {#- No tokens: a sync could send nothing, so the slot offers the reconnect instead. -#}
-      <form method="post" action="/trakt/connect" hx-post="/trakt/connect" hx-target="#device-flow" hx-swap="outerHTML" class="contents">
-        <button type="submit" class="card-action" aria-label="{{ t('trakt.reconnect.button_for', user=a.username) }}" title="{{ t('trakt.reconnect.button') }}">{{ icon("refresh", "h-[18px] w-[18px] shrink-0") }}<span class="card-action-label">{{ t('trakt.reconnect.button') }}</span></button>
-      </form>
+      {#- No tokens: a sync could send nothing. The notice below holds the one Reconnect button;
+          this slot leads to the account page, which explains the state. -#}
+      <a href="/trakt/{{ a.id }}" class="card-action text-danger" aria-label="{{ t('trakt.account.details_for', user=a.username) }}" title="{{ t('trakt.account.details') }}">{{ icon("alert", "h-[18px] w-[18px] shrink-0") }}<span class="card-action-label">{{ t('trakt.account.details') }}</span></a>
       {%- else %}
       <form method="post" action="/trakt/{{ a.id }}/sync" class="contents">
         <button type="submit" class="card-action" aria-label="{{ t('trakt.sync.now_for', user=a.username) }}" title="{{ t('trakt.sync.now') }}">{{ icon("refresh", "h-[18px] w-[18px] shrink-0") }}<span class="card-action-label">{{ t('trakt.sync.now') }}</span></button>
@@ -49,7 +48,7 @@
     </span>
   </p>
   {%- else %}
-  <p class="mt-1 flex items-start gap-1.5 break-words text-sm font-semibold text-danger">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}<span>{{ t('trakt.run.error', error=a.last.error) }}</span></p>
+  <p class="mt-1 flex items-start gap-1.5 break-words text-sm font-semibold text-danger">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}<span>{{ t('trakt.run.error', error=trakt_error(a.last.error)) }}</span></p>
   {%- endif %}
   {%- endif %}
   {%- if a.backlog_pending %}
