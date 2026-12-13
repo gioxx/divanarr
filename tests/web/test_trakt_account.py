@@ -512,3 +512,67 @@ def test_run_popovers_carry_no_inline_style_or_handlers(tclient: TestClient) -> 
     body = tclient.get(f"/trakt/{acc}").text
     assert "style=" not in body
     assert not re.search(r"\son[a-z]+=", body)
+
+
+def _waiting_for_reconnect(client: TestClient) -> int:
+    acc = _pending(client)
+    client.app.state.trakt_store.clear_all_tokens()
+    return acc
+
+
+def test_backlog_panel_points_to_reconnect_while_tokens_are_missing(tclient: TestClient) -> None:
+    _seed(tclient)
+    acc = _waiting_for_reconnect(tclient)
+    page = tclient.get(f"/trakt/{acc}").text
+    assert 'id="backlog"' in page
+    assert "Reconnect this account first" in page
+    assert f"/trakt/{acc}/backlog/preview" not in page
+    assert f"/trakt/{acc}/backlog/dismiss" not in page
+    assert 'hx-post="/trakt/connect"' in page
+
+
+@pytest.mark.parametrize("action", ["preview", "dismiss", "send"])
+def test_backlog_actions_refuse_while_tokens_are_missing(
+    tclient: TestClient, router: respx.MockRouter, action: str
+) -> None:
+    _seed(tclient)
+    acc = _waiting_for_reconnect(tclient)
+    trakt = router.route(host="trakt.example.local")
+    resp = tclient.post(f"/trakt/{acc}/backlog/{action}", headers=HX, data={"at": ""})
+    assert resp.status_code == 200
+    assert "Reconnect this account first" in resp.text
+    assert "Remove the account" not in resp.text
+    assert trakt.call_count == 0
+    store = tclient.app.state.trakt_store
+    assert store.get_account(acc).backlog_state == "pending"
+    assert store.last_runs(acc) == []
+
+
+def test_auth_error_never_suggests_removing_the_account(tclient: TestClient) -> None:
+    from divanarr import i18n
+
+    for lang in ("en", "it"):
+        text = i18n.t(lang, "trakt.backlog.error.auth")
+        assert "Remove" not in text and "Rimuovi" not in text
+
+
+def test_sync_now_for_an_account_waiting_for_reconnect_explains(tclient: TestClient, router) -> None:
+    _seed(tclient)
+    acc = _waiting_for_reconnect(tclient)
+    trakt = router.route(host="trakt.example.local")
+    resp = tclient.post(f"/trakt/{acc}/sync")
+    assert resp.status_code == 303 and resp.headers["location"] == f"/trakt/{acc}"
+    assert "Reconnect needed" in tclient.get(f"/trakt/{acc}").text
+    assert trakt.call_count == 0
+    htmx = tclient.post(f"/trakt/{acc}/sync", headers=HX)
+    assert htmx.headers.get("HX-Redirect") == f"/trakt/{acc}"
+
+
+def test_card_swaps_sync_for_reconnect_while_tokens_are_missing(tclient: TestClient) -> None:
+    _seed(tclient)
+    acc = _waiting_for_reconnect(tclient)
+    body = tclient.get("/trakt").text
+    card = body[body.index(f'href="/trakt/{acc}"'):]
+    assert f'action="/trakt/{acc}/sync"' not in card
+    assert 'aria-label="Reconnect carol to Trakt"' in card
+    assert 'class="card-action"' in card

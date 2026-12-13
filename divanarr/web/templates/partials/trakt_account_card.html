@@ -6,9 +6,16 @@
        aria-label="{{ t('trakt.account.link', user=a.username) }}">{{ a.username }}</a>
     <div class="card-actions">
       <a href="/trakt/{{ a.id }}" class="card-action" aria-label="{{ t('trakt.account.settings_for', user=a.username) }}" title="{{ t('trakt.account.settings') }}">{{ icon("settings", "h-[18px] w-[18px] shrink-0") }}<span class="card-action-label">{{ t('trakt.account.settings') }}</span></a>
+      {%- if a.needs_reconnect %}
+      {#- No tokens: a sync could send nothing, so the slot offers the reconnect instead. -#}
+      <form method="post" action="/trakt/connect" hx-post="/trakt/connect" hx-target="#device-flow" hx-swap="outerHTML" class="contents">
+        <button type="submit" class="card-action" aria-label="{{ t('trakt.reconnect.button_for', user=a.username) }}" title="{{ t('trakt.reconnect.button') }}">{{ icon("refresh", "h-[18px] w-[18px] shrink-0") }}<span class="card-action-label">{{ t('trakt.reconnect.button') }}</span></button>
+      </form>
+      {%- else %}
       <form method="post" action="/trakt/{{ a.id }}/sync" class="contents">
         <button type="submit" class="card-action" aria-label="{{ t('trakt.sync.now_for', user=a.username) }}" title="{{ t('trakt.sync.now') }}">{{ icon("refresh", "h-[18px] w-[18px] shrink-0") }}<span class="card-action-label">{{ t('trakt.sync.now') }}</span></button>
       </form>
+      {%- endif %}
       <form method="post" action="/trakt/{{ a.id }}/delete" class="contents" data-confirm="{{ t('trakt.delete.confirm', user=a.username) }}">
         <button type="submit" class="card-action text-danger" aria-label="{{ t('trakt.delete.label', user=a.username) }}" title="{{ t('trakt.delete.button') }}">{{ icon("trash", "h-[18px] w-[18px] shrink-0") }}<span class="card-action-label">{{ t('trakt.delete.button') }}</span></button>
       </form>

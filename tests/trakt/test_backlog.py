@@ -461,3 +461,19 @@ async def test_auto_sync_never_sends_before_baseline_even_when_pending(repo, sto
 
     assert backlog_state(store, acc) == "pending"
     assert len(ledger(store, acc)) == 3
+
+
+async def test_send_backlog_skips_an_account_waiting_for_reconnect(repo, store, syncer):
+    seed_alice(repo)
+    repo.replace_facts("jellyfin:alice", [movie(1)])
+    acc = add_account(store)
+    preview = await preview_of(syncer, acc)
+    store.clear_all_tokens()
+    with respx.mock(assert_all_called=False) as router:
+        post = router.post(HISTORY).mock(side_effect=ok_response)
+        result = await syncer.send_backlog(acc, keys(preview), set())
+    assert result.ok is False and result.error == "reconnect"
+    assert post.call_count == 0
+    assert store.last_runs(acc) == []
+    assert ledger(store, acc) == []
+    assert backlog_state(store, acc) == "pending"

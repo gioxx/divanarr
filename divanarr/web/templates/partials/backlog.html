@@ -11,6 +11,13 @@
 <section id="backlog" class="card mt-6" aria-labelledby="backlog-title">
   <h2 id="backlog-title" class="card-title">{{ t('trakt.backlog.title') }}</h2>
   <p class="mt-1 text-sm text-muted">{{ t('trakt.backlog.intro') }}</p>
+  {%- if a.needs_reconnect %}
+  {#- No tokens (after a restore): every action would fail, so the only way on is the reconnect. #}
+  <p role="alert" class="mt-3 flex items-start gap-2 break-words text-sm font-semibold text-danger">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}<span>{{ t('trakt.backlog.reconnect_first') }}</span></p>
+  <form method="post" action="/trakt/connect" hx-post="/trakt/connect" hx-target="#device-flow" hx-swap="outerHTML" class="mt-3 flex">
+    <button type="submit" class="btn-primary" aria-label="{{ t('trakt.reconnect.button_for', user=a.username) }}">{{ icon("refresh", "mr-2 h-4 w-4") }}{{ t('trakt.reconnect.button') }}</button>
+  </form>
+  {%- else %}
   {%- if message_key %}
   <p role="alert" class="mt-3 flex items-start gap-2 break-words text-sm font-semibold text-danger">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}<span>{{ t(message_key, **message_args) }}</span></p>
   {%- elif stale %}
@@ -57,5 +64,6 @@
             data-one="{{ t('trakt.backlog.send_one') }}" data-other="{{ t('trakt.backlog.send_other') }}">{{ t('trakt.backlog.send_one' if n == 1 else 'trakt.backlog.send_other', n=n) }}</button>
     {{ dismiss_form(a, preview["stamp"]) }}
   </div>
+  {%- endif %}
   {%- endif %}
 </section>

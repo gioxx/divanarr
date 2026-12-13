@@ -89,6 +89,7 @@ def decode_skipped(raw: str | None) -> tuple[int, dict[str, int], list[list[str]
         by_reason[str(reason)] = by_reason.get(str(reason), 0) + 1
     return len(items), by_reason, items
 INTERNAL_ERROR = "internal:None"
+RECONNECT = "reconnect"  # an account without tokens: nothing was tried
 
 
 @dataclass
@@ -420,6 +421,9 @@ class TraktSyncer:
         """
         async with self._lock:
             account = self._backlog_account(account_id)
+            if account.needs_reconnect:
+                # Nothing to send with: no run is recorded, the backlog stays pending.
+                return AccountResult(False, 0, 0, [], RECONNECT)
             sent: list[Candidate] = []  # filled as chunks commit, kept on any error
             try:
                 return await self._send_backlog(account, previewed, exclude, sent)

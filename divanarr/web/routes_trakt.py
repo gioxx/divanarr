@@ -305,7 +305,13 @@ def set_enabled(
 @router.post("/{account_id}/sync")
 async def sync_one(request: Request, account_id: int) -> Response:
     _require_trakt(request)
-    _account_or_404(request, account_id)
+    account = _account_or_404(request, account_id)
+    if account.needs_reconnect:
+        # Nothing can be sent: the account page says why and offers the reconnect.
+        target = f"/trakt/{account_id}"
+        if is_htmx(request):
+            return Response(status_code=200, headers={"HX-Redirect": target})
+        return RedirectResponse(target, status_code=303)
     await request.app.state.trakt_syncer.run(account_id)
     return _done(request)
 
@@ -646,6 +652,15 @@ def _backlog_reply_sync(
     return _account_page(request, account, message)
 
 
+async def _backlog_refused(request: Request, account: TraktAccount) -> Response | None:
+    """No backlog action while the backlog is settled or the account has no tokens."""
+    if (refused := _not_pending(request, account)) is not None:
+        return refused
+    if account.needs_reconnect:
+        return await _backlog_reply(request, account, ("trakt.backlog.reconnect_first", {}))
+    return None
+
+
 def _not_pending(request: Request, account: TraktAccount) -> Response | None:
     """The backlog actions only exist while the backlog is pending."""
     if account.backlog_state == "pending":
@@ -681,7 +696,7 @@ def account_page(request: Request, account_id: int) -> Response:
 async def backlog_preview(request: Request, account_id: int) -> Response:
     _require_trakt(request)
     account = _account_or_404(request, account_id)
-    if (refused := _not_pending(request, account)) is not None:
+    if (refused := await _backlog_refused(request, account)) is not None:
         return refused
     try:
         candidates = await request.app.state.trakt_syncer.preview_backlog(account_id)
@@ -718,7 +733,7 @@ async def backlog_send(
     """Send the checked titles of the stored preview; the unchecked ones are excluded."""
     _require_trakt(request)
     account = _account_or_404(request, account_id)
-    if (refused := _not_pending(request, account)) is not None:
+    if (refused := await _backlog_refused(request, account)) is not None:
         return refused
     stored, stale = _stored_preview(request, account_id)
     if stored is None:
@@ -744,7 +759,7 @@ async def backlog_dismiss(
     """Mark the backlog as seen and send none of it."""
     _require_trakt(request)
     account = _account_or_404(request, account_id)
-    if (refused := _not_pending(request, account)) is not None:
+    if (refused := await _backlog_refused(request, account)) is not None:
         return refused
     stored, stale = _stored_preview(request, account_id)
     if stored is not None and not stale and at != stored["at"]:
