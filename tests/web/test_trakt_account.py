@@ -87,7 +87,7 @@ def test_account_page_shows_runs_and_skipped_reasons(tclient: TestClient) -> Non
     store.record_run(acc, False, 0, 0, "[]", "auth:401")
     body = tclient.get(f"/trakt/{acc}").text
     assert "carol" in body
-    assert "3 movies" in body and "5 episodes" in body
+    assert re.search(r'<td class="num">3</td>\s*<td class="num">5</td>\s*<td class="num">4</td>', body)
     assert "auth:401" in body
     assert "Zodiac" in body and "Alien" in body and "Mystery" in body
     assert "&lt;b&gt;Tricky&lt;/b&gt;" in body and "<b>Tricky</b>" not in body
@@ -413,3 +413,17 @@ def test_account_card_numbers_are_mono(tclient: TestClient) -> None:
     body = tclient.get("/trakt").text
     assert re.search(r'<span class="font-mono[^"]*">3 movies', body)
     assert re.search(r'<span class="font-mono[^"]*">Last sync', body)
+
+
+
+def test_runs_render_as_data_table(tclient: TestClient) -> None:
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)
+    store.record_run(acc, True, 3, 7, "[]", None)
+    store.record_run(acc, False, 0, 0, "[]", "boom")
+    body = tclient.get(f"/trakt/{acc}").text
+    table = body[body.index('<table class="data-table">'):body.index("</table>")]
+    assert table.count('<th scope="col"') == 5
+    assert table.count('data-run="') == 2
+    assert re.search(r'<td class="num">3</td>\s*<td class="num">7</td>', table)
+    assert "boom" in table  # the error sits in the failed run's detail row

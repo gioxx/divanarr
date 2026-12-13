@@ -452,7 +452,7 @@ def _run_view(run: dict[str, Any]) -> dict[str, Any]:
     for name, reason in pairs:
         groups.setdefault(str(reason), []).append(str(name))
     return {**run, "when": parse_utc(run["started_at"]), "groups": groups,
-            "skipped_more": max(0, total - len(pairs))}
+            "skipped_total": total, "skipped_more": max(0, total - len(pairs))}
 
 
 def _account_page(

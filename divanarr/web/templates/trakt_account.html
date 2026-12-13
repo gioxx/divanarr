@@ -20,38 +20,61 @@
 <section class="mt-8" aria-labelledby="runs-title">
   <h2 id="runs-title" class="text-lg">{{ t('trakt.account.runs') }}</h2>
   {%- if runs %}
-  <ul class="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
-    {%- for r in runs %}
-    <li class="card min-w-0" data-run="{{ r.id }}">
-      <p class="text-sm font-semibold"><time class="font-mono text-xs">{{ ago(r.when) }}</time></p>
-      {%- if r.ok %}
-      <p class="mt-1 flex items-start gap-1.5 text-sm">
-        <span class="text-ok">{{ icon("check", "mt-0.5 h-4 w-4 shrink-0") }}</span>
-        <span class="font-mono text-xs leading-5">{{ t('trakt.run.movies_one' if r.sent_movies == 1 else 'trakt.run.movies_other', n=r.sent_movies) }}
-        · {{ t('trakt.run.episodes_one' if r.sent_episodes == 1 else 'trakt.run.episodes_other', n=r.sent_episodes) }}</span>
-      </p>
-      {%- else %}
-      <p class="mt-1 flex items-start gap-1.5 break-words text-sm font-semibold text-danger">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}<span>{{ t('trakt.run.error', error=r.error) }}</span></p>
-      {%- endif %}
-      {%- for reason, names in r.groups.items() %}
-      <details class="disclosure mt-2">
-        <summary class="disclosure-summary">
-          <span>{{ t('trakt.skip.group', reason=t('trakt.skip.' ~ reason), n=names | length) }}</span>
-          <span class="disclosure-caret">{{ icon("back", "h-4 w-4 -rotate-90") }}</span>
-        </summary>
-        <ul class="mt-2 max-h-72 divide-y divide-border overflow-y-auto overscroll-contain rounded-md border border-border">
-          {%- for name in names %}
-          <li class="break-words px-3 py-2.5 text-sm">{{ name }}</li>
-          {%- endfor %}
-        </ul>
-      </details>
+  <div class="data-table-wrap mt-3">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th scope="col">{{ t('trakt.runs.when') }}</th>
+          <th scope="col">{{ t('trakt.runs.result') }}</th>
+          <th scope="col" class="num">{{ t('trakt.runs.movies') }}</th>
+          <th scope="col" class="num">{{ t('trakt.runs.episodes') }}</th>
+          <th scope="col" class="num">{{ t('trakt.runs.skipped') }}</th>
+        </tr>
+      </thead>
+      {%- for r in runs %}
+      <tbody data-run="{{ r.id }}">
+        <tr>
+          <th scope="row" class="whitespace-nowrap font-normal"><time datetime="{{ r.when.isoformat() }}" title="{{ fdate(r.when) }}">{{ ago(r.when) }}</time></th>
+          <td>
+            {%- if r.ok %}
+            <span class="inline-flex items-center gap-1 text-ok">{{ icon("check", "h-4 w-4 shrink-0") }}<span class="text-text">{{ t('trakt.runs.ok') }}</span></span>
+            {%- else %}
+            <span class="inline-flex items-center gap-1 font-semibold text-danger">{{ icon("alert", "h-4 w-4 shrink-0") }}{{ t('trakt.runs.failed') }}</span>
+            {%- endif %}
+          </td>
+          <td class="num">{{ fnum(r.sent_movies) if r.ok else "–" }}</td>
+          <td class="num">{{ fnum(r.sent_episodes) if r.ok else "–" }}</td>
+          <td class="num{{ ' text-muted' if not r.skipped_total }}">{{ fnum(r.skipped_total) }}</td>
+        </tr>
+        {%- if not r.ok or r.groups or r.skipped_more %}
+        <tr class="data-table-detail">
+          <td colspan="5">
+            {%- if not r.ok %}
+            <p class="break-words text-sm text-danger">{{ r.error }}</p>
+            {%- endif %}
+            {%- for reason, names in r.groups.items() %}
+            <details class="disclosure{{ ' mt-2' if not loop.first or not r.ok }}">
+              <summary class="disclosure-summary">
+                <span>{{ t('trakt.skip.group', reason=t('trakt.skip.' ~ reason), n=names | length) }}</span>
+                <span class="disclosure-caret">{{ icon("back", "h-4 w-4 -rotate-90") }}</span>
+              </summary>
+              <ul class="mt-2 max-h-72 divide-y divide-border overflow-y-auto overscroll-contain rounded-md border border-border">
+                {%- for name in names %}
+                <li class="break-words px-3 py-2.5 text-sm">{{ name }}</li>
+                {%- endfor %}
+              </ul>
+            </details>
+            {%- endfor %}
+            {%- if r.skipped_more %}
+            <p class="mt-2 text-sm text-muted">{{ t('trakt.run.skipped_more', n=fnum(r.skipped_more)) }}</p>
+            {%- endif %}
+          </td>
+        </tr>
+        {%- endif %}
+      </tbody>
       {%- endfor %}
-      {%- if r.skipped_more %}
-      <p class="mt-2 text-sm text-muted">{{ t('trakt.run.skipped_more', n=fnum(r.skipped_more)) }}</p>
-      {%- endif %}
-    </li>
-    {%- endfor %}
-  </ul>
+    </table>
+  </div>
   {%- else %}
   <p class="mt-3 text-sm text-muted">{{ t('trakt.account.runs_none') }}</p>
   {%- endif %}
