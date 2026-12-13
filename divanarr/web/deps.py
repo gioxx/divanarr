@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from functools import partial
+import hashlib
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Literal
 
@@ -72,6 +73,21 @@ def source_errors(request: Request) -> list[tuple[str, str]]:
     ]
 
 
+_STATIC = Path(__file__).parent / "static"
+_ASSET_FILES = ("css/app.css", "js/app.js", "js/htmx.min.js", "js/theme.js")
+
+
+@lru_cache(maxsize=1)
+def asset_version() -> str:
+    """Short hash of the served CSS/JS, so every deploy busts the week-long static cache."""
+    digest = hashlib.sha256(__version__.encode())
+    for name in _ASSET_FILES:
+        path = _STATIC / name
+        if path.exists():
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:10]
+
+
 def render(
     request: Request, template: str, *, status_code: int = 200, **ctx
 ) -> HTMLResponse:
@@ -87,6 +103,7 @@ def render(
         "theme": current_theme,
         "next_theme": next_theme(current_theme),
         "version": __version__,
+        "asset_v": asset_version(),
         "nav_active": request.url.path.strip("/").split("/")[0],
         "last_refresh": state.repo.last_success_at(),
         "refreshing": state.refresher.running,

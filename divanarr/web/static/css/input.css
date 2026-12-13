@@ -78,19 +78,18 @@
     @apply inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md text-[13px] font-medium sm:h-10 sm:border sm:border-border sm:bg-surface sm:px-3;
   }
 
-  .sidebar-meta {
-    @apply flex flex-wrap items-center gap-x-1 gap-y-1 font-mono text-[11px] text-muted;
+  /* Sidebar footer: project facts under a hairline, quieter than the nav. */
+  .sidebar-about {
+    @apply mt-2 flex w-full flex-col gap-1.5 border-t border-border pt-3 font-mono text-[11px] text-muted;
   }
-  .sidebar-meta-link {
-    @apply inline-flex min-h-6 min-w-6 items-center justify-center rounded-sm underline-offset-2 hover:text-text hover:underline;
+  .sidebar-about-repo {
+    @apply -mx-1.5 flex min-h-8 items-center gap-2 rounded-md px-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-2;
   }
-
-  /* Account card actions: three equal columns, icon over label on phones; one row of normal buttons from sm. */
-  .card-actions {
-    @apply mt-3 grid grid-cols-3 gap-2 sm:flex sm:flex-wrap;
+  .sidebar-about-link {
+    @apply inline-flex min-h-6 items-center underline-offset-2 hover:text-text hover:underline;
   }
-  .card-action {
-    @apply w-full flex-col gap-1 px-1 py-2 text-center text-xs leading-tight sm:w-auto sm:flex-row sm:gap-2 sm:px-5 sm:py-0 sm:text-sm;
+  .version-pill {
+    @apply inline-flex h-5 items-center rounded border border-border bg-surface px-1.5 text-[10px] font-medium tabular-nums text-text;
   }
 
   .side-item {

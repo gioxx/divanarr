@@ -175,3 +175,19 @@ def test_htmx_is_configured_for_a_strict_csp(client: TestClient) -> None:
     assert '"allowEval":false' in meta.group(1)
     assert '"allowScriptTags":false' in meta.group(1)
     assert body.index('name="htmx-config"') < body.index("htmx.min.js")
+
+
+def test_asset_urls_carry_content_hash_that_changes_with_css(tmp_path, monkeypatch) -> None:
+    from divanarr.web import deps
+
+    (tmp_path / "css").mkdir()
+    (tmp_path / "css" / "app.css").write_text("a{}")
+    monkeypatch.setattr(deps, "_STATIC", tmp_path)
+    deps.asset_version.cache_clear()
+    first = deps.asset_version()
+    (tmp_path / "css" / "app.css").write_text("b{}")
+    deps.asset_version.cache_clear()
+    second = deps.asset_version()
+    deps.asset_version.cache_clear()
+    assert first != second
+    assert re.fullmatch(r"[0-9a-f]{10}", first)

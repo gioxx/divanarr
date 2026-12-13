@@ -29,20 +29,20 @@
   <title>{% block title %}{{ t('app.title') }}{% endblock %}</title>
   {%- if theme == "system" %}
   {#- Synchronous on purpose: it must set data-theme before first paint. #}
-  <script src="/static/js/theme.js?v={{ version }}"></script>
+  <script src="/static/js/theme.js?v={{ asset_v }}"></script>
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="{{ theme_colors.light }}">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="{{ theme_colors.dark }}">
   {%- else %}
   <meta name="theme-color" content="{{ theme_colors[theme] }}">
   {%- endif %}
-  <link rel="stylesheet" href="/static/css/app.css?v={{ version }}">
+  <link rel="stylesheet" href="/static/css/app.css?v={{ asset_v }}">
   <link rel="preload" href="/static/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" type="image/svg+xml" href="/static/img/logo.svg">
   <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
   {#- Strict CSP: no injected indicator <style>, no eval, no scripts in swapped HTML. #}
   <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false}'>
-  <script src="/static/js/htmx.min.js?v={{ version }}" defer></script>
-  <script src="/static/js/app.js?v={{ version }}" defer></script>
+  <script src="/static/js/htmx.min.js?v={{ asset_v }}" defer></script>
+  <script src="/static/js/app.js?v={{ asset_v }}" defer></script>
 </head>
 <body class="min-h-dvh">
   <a href="#main" class="skip-link">{{ t('a11y.skip') }}</a>
@@ -73,16 +73,17 @@
     <div class="mt-auto flex flex-col items-start gap-2 px-3 pb-2 text-accent">
       {{ illustration("popcorn", "h-14 w-14") }}
       <p class="font-mono text-xs text-muted">{{ t('nav.footer') }}</p>
-      <div class="sidebar-meta">
+      <div class="sidebar-about">
         <a href="https://github.com/gioxx/divanarr" rel="noopener noreferrer" target="_blank"
-           class="sidebar-meta-link -ml-1" aria-label="{{ t('nav.github') }}" title="{{ t('nav.github') }}">{{ icon("github", "h-4 w-4") }}</a>
-        <span>v{{ version }}</span>
-      </div>
-      <div class="sidebar-meta -mt-1.5">
-        <a href="https://github.com/gioxx/divanarr/blob/main/LICENSE" rel="noopener noreferrer" target="_blank"
-           class="sidebar-meta-link" title="{{ t('nav.license') }}">AGPL-3.0</a>
-        <span aria-hidden="true">·</span>
-        <a href="https://github.com/gioxx" rel="noopener noreferrer" target="_blank" class="sidebar-meta-link">Gioxx</a>
+           class="sidebar-about-repo" title="{{ t('nav.github') }}">
+          {{ icon("github", "h-4 w-4 shrink-0") }}<span class="truncate">gioxx/divanarr</span>
+        </a>
+        <div class="flex items-center gap-2">
+          <span class="version-pill">v{{ version }}</span>
+          <a href="https://github.com/gioxx/divanarr/blob/main/LICENSE" rel="noopener noreferrer" target="_blank"
+             class="sidebar-about-link" title="{{ t('nav.license') }}">AGPL-3.0</a>
+        </div>
+        <p>© <a href="https://github.com/gioxx" rel="noopener noreferrer" target="_blank" class="sidebar-about-link">Gioxx</a></p>
       </div>
     </div>
   </nav>

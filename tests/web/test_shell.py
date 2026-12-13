@@ -320,7 +320,7 @@ def test_sidebar_footer_shows_version_github_license_author(client: TestClient) 
     from divanarr import __version__
 
     body = client.get("/_shell").text
-    footer = body[body.index("sidebar-meta"):]
+    footer = body[body.index("sidebar-about"):]
     footer = footer[:footer.index("</nav>")]
     assert f"v{__version__}" in footer
     assert 'href="https://github.com/gioxx/divanarr"' in footer
