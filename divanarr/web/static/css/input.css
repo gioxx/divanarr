@@ -62,8 +62,19 @@
     @apply fixed left-3 top-3 z-50 -translate-y-24 rounded-xl bg-accent px-4 py-3 font-semibold text-accent-text transition-transform focus:translate-y-0;
   }
 
+  .palette-stripe {
+    height: 3px;
+    background: linear-gradient(90deg, #54478c, #2c699a, #048ba8, #0db39e, #16db93, #83e377, #b9e769, #efea5a, #f1c453, #f29e4c);
+  }
+
   .btn-icon {
-    @apply inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-2 hover:text-text;
+    @apply relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-2 hover:text-text;
+  }
+  /* 44px hit area around the 40px visual */
+  .btn-icon::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
   }
 
   .chip {
@@ -78,7 +89,8 @@
     @apply flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium text-muted transition-colors hover:bg-surface-2 hover:text-text;
   }
   .side-item[aria-current="page"] {
-    @apply tint-accent font-semibold text-text;
+    @apply bg-surface font-semibold text-text;
+    box-shadow: inset 2px 0 0 var(--accent);
   }
   .side-item[aria-current="page"] svg {
     @apply text-accent;
@@ -88,13 +100,10 @@
     @apply flex min-h-16 flex-col items-center justify-center gap-0.5 text-xs font-medium text-muted;
   }
   .bottom-pill {
-    @apply flex h-8 w-14 items-center justify-center rounded-full transition-colors;
+    @apply flex h-8 w-14 items-center justify-center;
   }
   .bottom-item[aria-current="page"] {
-    @apply font-semibold text-text;
-  }
-  .bottom-item[aria-current="page"] .bottom-pill {
-    @apply tint-accent text-accent;
+    @apply font-semibold text-accent;
   }
 
   details.menu[open] > summary {

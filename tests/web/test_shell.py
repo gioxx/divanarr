@@ -126,15 +126,51 @@ def test_locales_have_same_keys() -> None:
     assert set(i18n._CATALOGS["en"]) == set(i18n._CATALOGS["it"])
 
 
-def test_lang_toggle_name_contains_visible_text(client: TestClient) -> None:
+def test_lang_toggle_is_globe_icon_with_named_target(client: TestClient) -> None:
     client.cookies.set("lang", "it")
     body = client.get("/_shell").text
-    button = re.search(r'<button[^>]*name="lang"[^>]*class="btn-icon"[^>]*>(.*?)</button>', body, re.S)
+    header = body[body.index("<header") : body.index("</header>")]
+    button = re.search(r'<button[^>]*name="lang"[^>]*>(.*?)</button>', header, re.S)
     assert button
-    assert 'value="en"' in button.group(0)
-    assert 'lang="en"' in button.group(0)
-    assert 'aria-label="EN — Switch to English"' in button.group(0)
-    assert re.sub(r"<[^>]+>", "", button.group(1)).strip() == "EN"
+    opening = re.match(r"<button[^>]*>", button.group(0)).group(0)
+    assert "btn-icon" in opening
+    assert "<svg" in button.group(1)
+    assert 'value="en"' in opening
+    assert 'lang="en"' in opening
+    assert 'aria-label="EN — Switch to English"' in opening
+    assert "title=" in opening
+    assert re.sub(r"<[^>]+>", "", button.group(1)).strip() == ""
+
+
+def test_header_has_palette_stripe(client: TestClient) -> None:
+    body = client.get("/_shell").text
+    assert re.search(r'<div[^>]*class="[^"]*palette-stripe[^"]*"[^>]*aria-hidden="true"', body)
+
+
+def test_header_has_no_overflow_menu(client: TestClient) -> None:
+    body = client.get("/_shell").text
+    assert '<details class="menu' not in body
+    header = body[body.index("<header") : body.index("</header>")]
+    assert "<details" not in header
+    for marker in ('name="theme"', 'name="lang"', 'hx-post="/refresh"'):
+        assert marker in header
+
+
+def test_sidebar_footer_illustration(client: TestClient) -> None:
+    for lang, text in (("it", "buona visione_"), ("en", "enjoy the show_")):
+        client.cookies.set("lang", lang)
+        body = client.get("/_shell").text
+        nav = re.search(r"<nav[^>]*>.*?</nav>", body, re.S).group(0)
+        assert text in nav
+        assert '<svg' in nav and 'aria-hidden="true"' in nav
+        assert 'viewBox="0 0 64 64"' in nav
+
+
+def test_wordmark_underscore_hidden(client: TestClient) -> None:
+    body = client.get("/_shell").text
+    header = body[body.index("<header") : body.index("</header>")]
+    assert re.search(r'<span aria-hidden="true"[^>]*>_</span>', header)
+    assert "<title>Divanarr</title>" in body
 
 
 def test_system_theme_follows_live_os_changes(client: TestClient) -> None:

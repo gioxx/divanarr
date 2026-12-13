@@ -7,10 +7,10 @@
   {%- if refreshing %}
   {%- from "_icons.html" import icon %}
   {{ icon("spinner", "h-3.5 w-3.5 motion-safe:animate-spin text-accent") }}
-  <span>{{ t('status.refreshing') }}</span>
+  <span class="sr-only sm:not-sr-only">{{ t('status.refreshing') }}</span>
   {%- else %}
   <span class="h-2 w-2 shrink-0 rounded-full {{ 'bg-danger' if source_errors else ('bg-ok' if last_refresh else 'bg-muted') }}" aria-hidden="true"></span>
-  <span><span class="sr-only">{{ t('status.last_refresh', when='') }}</span>{{ when }}</span>
+  <span class="sr-only sm:not-sr-only"><span class="sr-only">{{ t('status.last_refresh', when='') }}</span>{{ when }}</span>
   {%- if source_errors %}<span class="sr-only">. {{ t('status.has_errors') }}</span>{% endif %}
   {%- endif %}
 </span>

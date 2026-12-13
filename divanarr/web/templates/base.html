@@ -1,4 +1,5 @@
 {%- from "_icons.html" import icon -%}
+{%- from "_illustrations.html" import illustration -%}
 {%- set nav_items = [("all", "/all", "nav.all"), ("history", "/history", "nav.history"), ("trakt", "/trakt", "nav.trakt"), ("settings", "/settings", "nav.settings")] -%}
 {#- Keep in sync with --bg in static/css/tokens.css. -#}
 {%- set theme_colors = {"light": "#F5F7FB", "dark": "#0B1220"} -%}
@@ -15,8 +16,7 @@
           class="{{ 'menu-item' if menu else 'btn-icon' }}"
           {%- if not menu %} aria-label="{{ other | upper }} — {{ t('lang.switch') }}"{% endif %}
           title="{{ t('lang.switch') }}">
-    {%- if menu %}{{ icon("globe") }}<span>{{ t('lang.switch') }}</span>
-    {%- else %}<span class="text-xs font-bold tracking-wide">{{ other | upper }}</span>{% endif -%}
+    {{ icon("globe") }}{% if menu %}<span>{{ t('lang.switch') }}</span>{% endif %}
   </button>
 </form>
 {%- endmacro -%}
@@ -52,36 +52,33 @@
 <body class="min-h-dvh">
   <a href="#main" class="skip-link">{{ t('a11y.skip') }}</a>
 
-  <header class="safe-top sticky top-0 z-30 border-b border-border bg-bg">
-    <div class="flex h-14 items-center gap-1 pl-3 pr-1 sm:pl-4 sm:pr-2">
-      <a href="/all" class="mr-auto flex min-h-11 min-w-0 items-center gap-2.5 rounded-xl pr-2">
+  <header class="safe-top sticky top-0 z-30 bg-bg">
+    <div class="palette-stripe" aria-hidden="true"></div>
+    <div class="flex h-14 items-center gap-0.5 border-b border-border pl-3 pr-1 sm:gap-1 sm:pl-4 sm:pr-2">
+      <a href="/all" class="mr-auto flex min-h-11 min-w-0 items-center gap-2 rounded-xl pr-2" aria-label="{{ t('app.title') }}">
         <img src="/static/img/logo.svg" alt="" class="h-8 w-8 shrink-0" width="32" height="32">
-        <span class="truncate text-lg font-semibold tracking-tight">{{ t('app.title') }}</span>
+        <span class="truncate font-sans text-lg font-semibold tracking-tight">divanarr<span aria-hidden="true" class="text-accent">_</span></span>
       </a>
       {% include "_status_chip.html" %}
       <button type="button" class="btn-icon" hx-post="/refresh" hx-target="#status-chip" hx-swap="outerHTML"
               aria-label="{{ t('refresh.button') }}" title="{{ t('refresh.button') }}">
         {{ icon("refresh") }}
       </button>
-      <div class="hidden items-center md:flex">{{ prefs_buttons() }}</div>
-      <details class="menu relative md:hidden">
-        <summary class="btn-icon cursor-pointer list-none" aria-label="{{ t('a11y.menu') }}" title="{{ t('a11y.menu') }}">
-          {{ icon("more") }}
-        </summary>
-        <div class="absolute right-1 top-full z-40 mt-2 flex w-64 flex-col gap-1 rounded-2xl border border-border bg-surface p-2 shadow-xl">
-          {{ prefs_buttons(menu=true) }}
-        </div>
-      </details>
+      {{ prefs_buttons() }}
     </div>
   </header>
 
   <nav aria-label="{{ t('nav.label') }}"
-       class="fixed bottom-0 left-0 top-14 z-20 hidden w-60 flex-col gap-1 border-r border-border bg-surface p-3 md:flex">
+       class="fixed bottom-0 left-0 top-[calc(3.5rem+3px)] z-20 hidden w-60 flex-col gap-1 border-r border-border bg-bg p-3 md:flex">
     {%- for key, href, label in nav_items %}
     <a href="{{ href }}" class="side-item"{% if nav_active == key %} aria-current="page"{% endif %}>
       {{ icon(key) }}<span>{{ t(label) }}</span>
     </a>
     {%- endfor %}
+    <div class="mt-auto flex flex-col items-start gap-2 px-3 pb-2 text-accent">
+      {{ illustration("popcorn", "h-14 w-14") }}
+      <p class="font-mono text-xs text-muted">{{ t('nav.footer') }}</p>
+    </div>
   </nav>
 
   <div class="md:pl-60">

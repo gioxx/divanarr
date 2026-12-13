@@ -1,0 +1,14 @@
+{# Line illustrations on a 64px grid (currentColor). Usage: {{ illustration("popcorn", "h-14 w-14") }} #}
+{% macro illustration(name, cls="h-14 w-14") -%}
+<svg class="{{ cls }}" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{%- if name == "popcorn" -%}
+<path d="M14 26h36l-5 32H19z"/><path d="M24 26l2 32M40 26l-2 32M32 26v32"/><path d="M14 26c-4-6 2-12 7-9 0-7 9-9 11-3 3-6 12-4 11 3 5-3 11 3 7 9"/>
+{%- elif name == "sofa" -%}
+<path d="M10 30v-8a6 6 0 0 1 6-6h32a6 6 0 0 1 6 6v8"/><path d="M6 30a5 5 0 0 1 10 0v6h32v-6a5 5 0 0 1 10 0v14H6z"/><path d="M12 44v6M52 44v6"/>
+{%- elif name == "tv" -%}
+<rect x="8" y="20" width="48" height="32" rx="5"/><path d="M20 58h24M32 52v6"/><path d="M22 8l10 12 10-12"/>
+{%- elif name == "snack" -%}
+<path d="M17 22h30l-4 36H21z"/><path d="M15 22h34"/><path d="M19 32h26"/><path d="M33 22l5-14h10"/>
+{%- endif -%}
+</svg>
+{%- endmacro %}
