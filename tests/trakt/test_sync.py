@@ -683,6 +683,12 @@ def test_restore_rebinds_trakt_services(tsettings):
             follow_redirects=False,
         )
         assert response.status_code == 303
+        # A restored account has no tokens until the user reconnects it.
+        assert state.trakt_store.get_account(acc).needs_reconnect
+        assert client.portal.call(state.trakt_syncer.run) == {}
+        state.trakt_store.save_tokens(
+            acc, Tokens("access-b", "refresh-b", datetime.now(UTC) + timedelta(days=30))
+        )
 
         results = client.portal.call(state.trakt_syncer.run)
 
@@ -724,6 +730,10 @@ def test_restore_resets_trakt_accounts_so_nothing_is_resent(tsettings):
         account = state.trakt_store.get_account(acc)
         assert account.backlog_state == "pending"
         assert account.baseline_at > watched_a
+        assert account.needs_reconnect
+        state.trakt_store.save_tokens(
+            acc, Tokens("access-b", "refresh-b", datetime.now(UTC) + timedelta(days=30))
+        )
 
         # The next refresh brings A back; the sync must not POST it again.
         state.repo.replace_facts("jellyfin:alice", [movie("jellyfin:alice", 1, watched_at=watched_a)])

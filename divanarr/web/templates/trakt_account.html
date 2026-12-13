@@ -4,6 +4,10 @@
 {% block content %}
 <a href="/trakt" class="back-link">{{ icon("back", "h-4 w-4") }}{{ t('trakt.account.back') }}</a>
 <h1 class="mt-1 min-w-0 break-words text-2xl sm:text-3xl">{{ a.username }}</h1>
+{%- if a.needs_reconnect %}
+{% include "partials/trakt_reconnect.html" %}
+<div id="device-flow" aria-live="polite"></div>
+{%- endif %}
 
 <section class="card mt-4" aria-labelledby="receives-title">
   <h2 id="receives-title" class="card-title">{{ t('trakt.account.receives') }}</h2>

@@ -120,6 +120,7 @@ def _account_view(request: Request, account: TraktAccount) -> dict[str, Any]:
         "id": account.id,
         "username": account.username,
         "enabled": account.enabled,
+        "needs_reconnect": account.needs_reconnect,
         "backlog_pending": account.backlog_state == "pending",
         "last": last,
         "last_at": parse_utc(last["started_at"]) if last else None,

@@ -273,6 +273,8 @@ class TraktSyncer:
             else:
                 account = self._store.get_account(account_id)
                 accounts = [account] if account is not None else []
+            # An account without tokens waits for a reconnect; it has nothing to send with.
+            accounts = [a for a in accounts if not a.needs_reconnect]
             if not accounts:
                 return {}
             facts, plays, account_sources = await asyncio.to_thread(self._source_data)

@@ -1,0 +1,10 @@
+{#- An account without tokens (a restored backup holds none). Context: a (the account view).
+    The button starts the same device flow as "Connect", into the page's #device-flow. -#}
+{%- from "_icons.html" import icon -%}
+<div class="mt-2 rounded-md border border-danger p-3" role="status">
+  <p class="flex items-start gap-1.5 text-sm font-semibold text-danger">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}<span>{{ t('trakt.reconnect.title') }}</span></p>
+  <p class="mt-1 text-sm text-muted">{{ t('trakt.reconnect.body') }}</p>
+  <form method="post" action="/trakt/connect" hx-post="/trakt/connect" hx-target="#device-flow" hx-swap="outerHTML" class="mt-2 flex">
+    <button type="submit" class="btn-primary" aria-label="{{ t('trakt.reconnect.button_for', user=a.username) }}">{{ icon("refresh", "mr-2 h-4 w-4") }}{{ t('trakt.reconnect.button') }}</button>
+  </form>
+</div>

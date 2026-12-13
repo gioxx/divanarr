@@ -172,6 +172,31 @@ async def test_token_keeper_persists_before_return(store: TraktStore) -> None:
     assert saved is not None and saved.tokens.access_token == "access-new"
 
 
+async def test_token_keeper_refuses_an_account_without_tokens(store: TraktStore) -> None:
+    from divanarr.trakt.client import TraktError
+
+    acc_id = store.add_account("alice", Tokens("", "", NOW - timedelta(minutes=1)), BASELINE)
+    client = FakeClient()
+    keeper = TokenKeeper(store, client, now=lambda: NOW)  # type: ignore[arg-type]
+    account = store.get_account(acc_id)
+    assert account is not None and account.needs_reconnect
+    with pytest.raises(TraktError) as caught:
+        await keeper.fresh(account, force=True)
+    assert caught.value.kind == "auth"
+    assert client.calls == 0
+
+
+def test_clear_all_tokens_marks_every_account_for_reconnect(store: TraktStore) -> None:
+    a = store.add_account("alice", tokens("a"), BASELINE)
+    b = store.add_account("bob", tokens("b"), BASELINE)
+    assert not store.get_account(a).needs_reconnect
+    store.clear_all_tokens()
+    for acc in (a, b):
+        account = store.get_account(acc)
+        assert account.needs_reconnect
+        assert account.tokens.access_token == account.tokens.refresh_token == ""
+
+
 def _count(repo: Repo, table: str) -> int:
     return repo.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 

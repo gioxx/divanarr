@@ -14,8 +14,8 @@ Divanarr rises from the ashes of my two earlier apps, [watched-by-all](https://g
 - Light, dark and system themes; English and Italian.
 - Library filter: on refresh Divanarr reads what Jellyfin and Plex still hold. A household switch in Settings (on by default) hides titles that are in neither any more; Trakt still receives every view. Nothing is hidden until every configured server has been read, and titles without external ids are never hidden.
 - Single container, all data in one volume (SQLite database and posters).
-
 - Optional Trakt sync: send what your household watched to one or more Trakt accounts, with per-title rules.
+- Quick links: add shortcuts to your other services (Sonarr, Radarr, Prowlarr, Transmission and more) in Settings. They show in the sidebar, or under a grid button on phones, with the projects' own logos bundled in the app.
 
 Plex friends are available only through Tracearr.
 
@@ -69,7 +69,7 @@ Or use the included `docker-compose.yml`, filling in your own URLs and keys:
 docker compose up -d
 ```
 
-Images are published as `ghcr.io/gioxx/divanarr` and `gfsolone/divanarr`, starting with the first release tag. Until then, build the image locally:
+Images are published for `linux/amd64` and `linux/arm64` as `ghcr.io/gioxx/divanarr` and `gfsolone/divanarr` (Docker Hub). `latest` follows the newest release; every release also has its own tag, such as `0.1.0`. To build the image yourself:
 
 ```bash
 docker build -t divanarr .
@@ -97,6 +97,10 @@ How it works:
 - **Backlog preview.** Older history is proposed in a preview: uncheck what you do not want, then send, or dismiss it.
 - **Timing.** A sync runs after every refresh. When Tracearr is configured, `TRAKT_EVENTS` makes Divanarr listen to its events and refresh early when a stream stops.
 
+### Coming from watched-by-all
+
+Divanarr replaces watched-by-all. Nothing needs importing: give Divanarr the same source URLs and keys (Jellyfin, Plex, Tracearr) and it reads everything from the servers on its first refresh.
+
 ### Import from trakt-multi-scrobbler
 
 Settings has an "Import from trakt-multi-scrobbler" card. Stop trakt-multi-scrobbler before importing, so the two apps never send to Trakt at the same time. Then upload the backup ZIP of the old app: it brings over the accounts with their tokens, the per-title rules, the selected Jellyfin users (as source people) and the point each account had synced to. What the old app already sent is recorded without sending it again. Run a refresh first, so there is history to match against. Each imported account then waits for a backlog preview.
@@ -105,7 +109,7 @@ Use the **same** Trakt client id and secret as the old app: the imported tokens 
 
 ## Backup and restore
 
-Settings → Maintenance downloads a backup of the database and restores one. The backup contains the Trakt access tokens: keep it like a password. After a restore, Trakt accounts may need reconnecting (the restored tokens may have been refreshed since), and every account starts again from the moment of the restore: history since the backup goes through the backlog preview, which skips what Trakt already has, instead of being sent automatically. A restore upload goes through everything in front of the app: behind Cloudflare it is limited by Cloudflare's request body limit (about 100 MB on the Free and Pro plans). Restore larger backups from your LAN, connecting to the container directly.
+Settings → Maintenance downloads a backup of the database and restores one. The backup holds no Trakt tokens: the accounts, their rules and their history are in it, but not the access to Trakt. After any restore, every Trakt account needs reconnecting, also when the backup comes from an older version that still carried tokens (they are discarded). The Trakt page marks each such account with "Reconnect needed" and a Reconnect button: approve the code with the same Trakt user and the account picks up where it was. Nothing is sent to Trakt until then. Every account also starts again from the moment of the restore: history since the backup goes through the backlog preview, which skips what Trakt already has, instead of being sent automatically. A restore upload goes through everything in front of the app: behind Cloudflare it is limited by Cloudflare's request body limit (about 100 MB on the Free and Pro plans). Restore larger backups from your LAN, connecting to the container directly.
 
 ## Security
 

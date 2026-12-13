@@ -22,6 +22,9 @@
       </form>
     </div>
   </div>
+  {%- if a.needs_reconnect %}
+  {% include "partials/trakt_reconnect.html" %}
+  {%- endif %}
   <p class="mt-1 text-sm text-muted">
     {%- if a.last %}
     <span class="font-mono text-xs">{{ t('trakt.run.last', when=ago(a.last_at)) }}</span>

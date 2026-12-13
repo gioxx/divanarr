@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from divanarr.db import Repo, parse_utc, utc_iso
 from divanarr.people import PeopleService
-from divanarr.trakt.client import Tokens, TraktClient
+from divanarr.trakt.client import Tokens, TraktClient, TraktError
 from divanarr.trakt.planner import INITIAL_DEFAULTS, Defaults
 
 if TYPE_CHECKING:  # the titles module is catalog logic; only its row type is needed
@@ -35,6 +35,11 @@ class TraktAccount:
     @property
     def defaults(self) -> Defaults:
         return Defaults(movie=self.default_movie_send, show=self.default_show_send)
+
+    @property
+    def needs_reconnect(self) -> bool:
+        """No usable tokens (a restored backup holds none): only the device flow fixes it."""
+        return not (self.tokens.access_token and self.tokens.refresh_token)
 
 
 @dataclass
@@ -157,6 +162,11 @@ class TraktStore:
                 "UPDATE trakt_accounts SET baseline_at = ?, backlog_state = 'pending'",
                 (utc_iso(baseline_at),),
             )
+
+    def clear_all_tokens(self) -> None:
+        """Forget every account's tokens: each one then needs reconnecting."""
+        with self._repo.transaction():
+            self._conn.execute("UPDATE trakt_accounts SET access_token = '', refresh_token = ''")
 
     def delete_account(self, account_id: int) -> None:
         """Delete the account; the schema cascades its rules, ledger and runs."""
@@ -359,8 +369,10 @@ class TokenKeeper:
         """Valid tokens; `force` refreshes even unexpired ones (after a 401)."""
         lock = self._locks.setdefault(account.id, asyncio.Lock())
         async with lock:
-            current = self._store.get_account(account.id)
-            tokens = current.tokens if current else account.tokens
+            current = self._store.get_account(account.id) or account
+            if current.needs_reconnect:
+                raise TraktError("auth")
+            tokens = current.tokens
             if not force and self._now() < tokens.expires_at - REFRESH_MARGIN:
                 return tokens
             renewed = await self._client.refresh(tokens)

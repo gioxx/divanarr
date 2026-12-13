@@ -354,6 +354,15 @@ def clear_posters(request: Request) -> Response:
     return _done(request, "cleared")
 
 
+def _strip_trakt_tokens(conn: sqlite3.Connection) -> None:
+    """Blank every Trakt token: backups never hold them, restored accounts reconnect."""
+    conn.execute("PRAGMA secure_delete = ON")
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "trakt_accounts" in tables:
+        with conn:
+            conn.execute("UPDATE trakt_accounts SET access_token = '', refresh_token = ''")
+
+
 def _backup_bytes(conn: sqlite3.Connection, lock: threading.RLock) -> bytes:
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / DB_NAME
@@ -362,6 +371,9 @@ def _backup_bytes(conn: sqlite3.Connection, lock: threading.RLock) -> bytes:
             with lock:
                 conn.backup(dest)
             dest.execute("PRAGMA journal_mode = DELETE")
+            _strip_trakt_tokens(dest)
+            # VACUUM rewrites the file, so no freed page keeps a copy of a token.
+            dest.execute("VACUUM")
         finally:
             dest.close()
         buffer = io.BytesIO()
@@ -505,10 +517,25 @@ def _validate_database(path: Path) -> None:
         conn.close()
 
 
+def _forget_tokens(path: Path) -> None:
+    """An older backup may still carry tokens: they are never reused after a restore."""
+    try:
+        conn = sqlite3.connect(path)
+        try:
+            conn.execute("PRAGMA trusted_schema = OFF")
+            _strip_trakt_tokens(conn)
+            conn.execute("PRAGMA journal_mode = DELETE")
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        raise RestoreError("settings.error.sqlite") from None
+
+
 def _prepare_restore(upload: Path, target: Path) -> None:
     _extract_database(upload, target)
     _upgrade_database(target)
     _validate_database(target)
+    _forget_tokens(target)
 
 
 async def _receive(file: UploadFile, target: Path) -> None:
