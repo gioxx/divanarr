@@ -600,3 +600,25 @@ def test_upgrade_database_maps_oserror_and_cleans_up(tmp_path: Path, monkeypatch
         routes_settings._upgrade_database(staged)
     assert caught.value.key == "settings.error.io"
     _no_leftovers(tmp_path)
+
+
+def test_settings_shows_inventory_counts(seeded: TestClient) -> None:
+    from divanarr.library import LibraryItem
+
+    class _Src:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        async def library(self):
+            return []
+
+    state = seeded.app.state
+    state.sources[:] = [_Src("jellyfin"), _Src("plex")]
+    state.repo.record_run("jellyfin", NOW, NOW, True, 1, None)
+    state.repo.record_run("plex", NOW, NOW, True, 1, None)
+    state.repo.replace_library(
+        "jellyfin", [LibraryItem("movie", ExternalIds(tmdb=n)) for n in range(3)], NOW
+    )
+    body = seeded.get("/settings").text
+    assert "3 titles in library" in body
+    assert "Library not read yet" in body

@@ -220,3 +220,81 @@ def test_movie_cards_show_play_range_when_people_differ(seeded: TestClient) -> N
     assert "2–4 visioni<" in _matrix_card(seeded.get("/all").text)
     _set_matrix_plays(seeded, {"jf-alice": 1, "plex-bob": 1})
     assert "1 visione<" in _matrix_card(seeded.get("/all").text)
+
+
+def _set_library(client: TestClient, items, sources=("jellyfin", "plex")) -> None:
+    from divanarr.library import LibraryItem  # noqa: F401
+
+    state = client.app.state
+    for name, source_items in items.items():
+        state.repo.replace_library(name, source_items, NOW)
+    state.catalog = build_catalog(state.repo, state.people, library_sources=sources)
+
+
+def _tracearr_movie(client: TestClient) -> None:
+    repo = client.app.state.repo
+    for account in ("jf-alice", "plex-bob", "tr-carol"):
+        facts = [f for f in repo.all_facts() if f.account_id == account]
+        repo.replace_facts(account, [*facts, _movie(account, "Gone Film", 7)])
+    client.app.state.people.set_monitored(
+        [p.id for p in client.app.state.people.list() if p.name in ("alice", "bob", "carol")]
+    )
+
+
+def test_hidden_when_switch_on_and_inventory_complete(seeded: TestClient) -> None:
+    from divanarr.library import LibraryItem
+
+    _tracearr_movie(seeded)
+    keep = [LibraryItem("movie", ExternalIds(tmdb=1)), LibraryItem("movie", ExternalIds(tmdb=2))]
+    _set_library(seeded, {"jellyfin": keep, "plex": []})
+    assert "Gone Film" not in seeded.get("/all").text
+    response = seeded.post(
+        "/settings/library", data={"hide_missing": "0"}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert "Gone Film" in seeded.get("/all").text
+
+
+def test_nothing_hidden_when_a_library_source_has_no_inventory(seeded: TestClient) -> None:
+    from divanarr.library import LibraryItem
+
+    _tracearr_movie(seeded)
+    _set_library(seeded, {"jellyfin": [LibraryItem("movie", ExternalIds(tmdb=1))]})
+    assert seeded.app.state.catalog.library is None
+    assert "Gone Film" in seeded.get("/all").text
+
+
+def test_season_stays_while_one_episode_remains_and_deleted_episode_leaves_show_page(
+    seeded: TestClient,
+) -> None:
+    from divanarr.library import LibraryItem
+
+    _set_library(
+        seeded,
+        {"jellyfin": [LibraryItem("episode", SHOW, season=2, episode=3)], "plex": []},
+    )
+    assert "Space Show" in seeded.get("/all?tab=seasons").text
+    alice = next(p.id for p in seeded.app.state.people.list() if p.name == "alice")
+    show_id = next(
+        i.title_id for i in seeded.app.state.catalog.history(alice) if i.kind == "show"
+    )
+    page = seeded.get(f"/history/{alice}/show/{show_id}")
+    assert "Ep 3" in page.text
+    assert "Ep 4" not in page.text
+
+
+def _switch_state(body: str) -> str:
+    import re
+
+    match = re.search(r'aria-checked="(\w+)"\s+aria-labelledby="hide-missing-label"', body)
+    assert match
+    return match.group(1)
+
+
+def test_switch_defaults_on_and_survives_reload(seeded: TestClient) -> None:
+    body = seeded.get("/settings").text
+    assert 'role="switch"' in body and 'aria-labelledby="hide-missing-label"' in body
+    assert _switch_state(body) == "true"
+    seeded.post("/settings/library", data={"hide_missing": "0"})
+    assert _switch_state(seeded.get("/settings").text) == "false"
+    assert seeded.app.state.repo.kv_get("library.hide_missing", True) is False

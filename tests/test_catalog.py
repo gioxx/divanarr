@@ -213,3 +213,14 @@ def test_tracearr_poster_used_only_without_a_direct_poster(repo):
     repo.replace_facts("jf-alice", [_movie("jf-alice", "Heat", ids, poster=None)])
     catalog = build_catalog(repo, people)
     assert catalog.movies_watched_by_all(both)[0].poster == TRACEARR_POSTER
+
+
+def test_library_is_none_until_every_library_source_has_an_inventory(repo):
+    from divanarr.library import LibraryItem
+
+    people, _ = _setup(repo)
+    assert build_catalog(repo, people).library is None
+    assert build_catalog(repo, people, library_sources=["jellyfin"]).library is None
+    repo.replace_library("jellyfin", [LibraryItem("movie", ExternalIds(tmdb=1))], NOW)
+    assert build_catalog(repo, people, library_sources=["jellyfin"]).library is not None
+    assert build_catalog(repo, people, library_sources=["jellyfin", "plex"]).library is None

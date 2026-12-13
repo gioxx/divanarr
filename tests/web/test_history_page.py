@@ -159,3 +159,19 @@ def test_history_without_poster_uses_placeholder(seeded: TestClient) -> None:
     page = seeded.get(f"/history/{alice}/show/{show}").text
     assert 'src="/static/img/placeholder.svg"' in page
 
+
+
+
+def test_history_hides_deleted_movie(seeded: TestClient) -> None:
+    from divanarr.library import LibraryItem
+
+    state = seeded.app.state
+    state.repo.replace_library("jellyfin", [LibraryItem("movie", ExternalIds(tmdb=1))], NOW)
+    state.repo.replace_library("plex", [], NOW)
+    state.catalog = build_catalog(state.repo, state.people, library_sources=["jellyfin", "plex"])
+    alice = _person_id(seeded, "alice")
+    assert "The Matrix" in seeded.get(f"/history?person={alice}").text
+    bob = _person_id(seeded, "bob")
+    assert "Bob Only Film" not in seeded.get(f"/history?person={bob}").text
+    seeded.post("/settings/library", data={"hide_missing": "0"})
+    assert "Bob Only Film" in seeded.get(f"/history?person={bob}").text

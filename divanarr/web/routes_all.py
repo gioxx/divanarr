@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from divanarr.web.deps import is_htmx, render, templates
+from divanarr.web.deps import hide_missing, is_htmx, render, templates
 from divanarr.web.text import fmt_duration, fmt_rating, fold
 
 router = APIRouter()
@@ -35,8 +35,9 @@ def all_page(request: Request, tab: str = "movies", q: str = "") -> Response:
     monitored = state.people.monitored()
     catalog = state.catalog
 
-    movies = catalog.movies_watched_by_all(monitored)
-    seasons = catalog.seasons_complete_for_all(monitored)
+    hide = hide_missing(request)
+    movies = catalog.movies_watched_by_all(monitored, in_library_only=hide)
+    seasons = catalog.seasons_complete_for_all(monitored, in_library_only=hide)
     if needle:
         movies = [m for m in movies if needle in fold(m.title)]
         seasons = [s for s in seasons if needle in fold(s.show_title)]

@@ -22,7 +22,24 @@ templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 def rebuild_catalog(app: FastAPI) -> None:
     """Rebuild the in-memory catalog from the app's current repo and people."""
-    app.state.catalog = build_catalog(app.state.repo, app.state.people)
+    app.state.catalog = build_catalog(
+        app.state.repo, app.state.people, library_sources=library_source_names(app)
+    )
+
+
+def library_source_names(app: FastAPI) -> list[str]:
+    """Names of the active sources that report an inventory (Tracearr has none)."""
+    return [
+        s.name for s in getattr(app.state, "sources", []) if getattr(s, "library", None) is not None
+    ]
+
+
+HIDE_MISSING_KEY = "library.hide_missing"
+
+
+def hide_missing(request: Request) -> bool:
+    """Household switch: hide titles that left the media servers. On by default."""
+    return bool(request.app.state.repo.kv_get(HIDE_MISSING_KEY, True))
 
 
 def lang(request: Request) -> Lang:

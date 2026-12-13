@@ -273,5 +273,9 @@
   "settings.import.unmapped": "{n} rules could not be mapped",
   "settings.import.warnings": "Warnings",
   "settings.import.pending": "The older history of each imported account is waiting for a backlog preview.",
-  "settings.import.open": "Open Trakt"
+  "settings.import.open": "Open Trakt",
+  "settings.prefs.hide_missing": "Hide titles no longer in the library",
+  "settings.prefs.hide_missing_hint": "Titles that are in neither Jellyfin nor Plex any more. Trakt still receives every view.",
+  "settings.sources.library": "{count} titles in library",
+  "settings.sources.library_none": "Library not read yet"
 }

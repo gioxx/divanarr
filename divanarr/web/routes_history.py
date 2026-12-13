@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-from divanarr.web.deps import is_htmx, render
+from divanarr.web.deps import hide_missing, is_htmx, render
 from divanarr.web.text import fold
 
 router = APIRouter()
@@ -48,7 +48,7 @@ def history_page(
     q = q.strip()
     current = _person_or_404(request, person) if person else (people[0] if people else None)
 
-    all_items = state.catalog.history(current.id) if current else []
+    all_items = state.catalog.history(current.id, in_library_only=hide_missing(request)) if current else []
     items = [i for i in all_items if kind == "all" or i.kind == kind]
     needle = fold(q)
     if needle:
@@ -77,10 +77,11 @@ def history_page(
 def show_page(request: Request, person_id: int, show_title_id: str) -> Response:
     person = _person_or_404(request, person_id)
     catalog = request.app.state.catalog
-    episodes = catalog.show_episodes(person.id, show_title_id)
+    hide = hide_missing(request)
+    episodes = catalog.show_episodes(person.id, show_title_id, in_library_only=hide)
     if not episodes:
         raise HTTPException(status_code=404)
-    item = next((i for i in catalog.history(person.id)
+    item = next((i for i in catalog.history(person.id, in_library_only=hide)
                  if i.kind == "show" and i.title_id == show_title_id), None)
     seasons = [(season, list(rows)) for season, rows in groupby(episodes, key=lambda e: e.season)]
     return render(

@@ -35,6 +35,17 @@
     <section class="card" aria-labelledby="prefs-title">
       <h2 id="prefs-title" class="card-title">{{ t('settings.prefs.title') }}</h2>
       <div class="mt-2 flex flex-col gap-1">{{ prefs_buttons(menu=true) }}</div>
+      <form method="post" action="/settings/library" class="mt-3 flex items-start gap-3 border-t border-border pt-3">
+        <input type="hidden" name="hide_missing" value="{{ '0' if hide_missing else '1' }}">
+        <div class="min-w-0 flex-1">
+          <p id="hide-missing-label" class="font-semibold">{{ t('settings.prefs.hide_missing') }}</p>
+          <p id="hide-missing-hint" class="mt-0.5 text-sm text-muted">{{ t('settings.prefs.hide_missing_hint') }}</p>
+        </div>
+        <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if hide_missing else 'false' }}"
+                aria-labelledby="hide-missing-label" aria-describedby="hide-missing-hint">
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </button>
+      </form>
     </section>
 
     <section class="card" aria-labelledby="people-title">
@@ -72,6 +83,11 @@
           <p class="mt-0.5 text-sm text-muted">
             {{ t('settings.sources.last', when=ago(run.finished_at)) }} · {{ t('settings.sources.seasons' if name == 'tracearr-seasons' else 'settings.sources.facts', n=run.facts) }}
           </p>
+          {%- if name in library_names %}
+          <p class="mt-0.5 text-sm text-muted">
+            {%- if name in library %}{{ t('settings.sources.library', count=library[name]) }}{% else %}{{ t('settings.sources.library_none') }}{% endif -%}
+          </p>
+          {%- endif %}
           {%- if not run.ok and run.error %}
           <pre class="mt-2 whitespace-pre-wrap break-all rounded-xl bg-surface-2 p-3 font-mono text-xs leading-snug">{{ run.error }}</pre>
           {%- endif %}

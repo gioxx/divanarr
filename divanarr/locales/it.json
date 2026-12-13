@@ -273,5 +273,9 @@
   "settings.import.unmapped": "{n} regole non importabili",
   "settings.import.warnings": "Avvisi",
   "settings.import.pending": "Lo storico precedente di ogni account importato attende un'anteprima.",
-  "settings.import.open": "Apri Trakt"
+  "settings.import.open": "Apri Trakt",
+  "settings.prefs.hide_missing": "Nascondi titoli non più in libreria",
+  "settings.prefs.hide_missing_hint": "Titoli che non sono più né su Jellyfin né su Plex. Trakt riceve comunque ogni visione.",
+  "settings.sources.library": "{count} titoli in libreria",
+  "settings.sources.library_none": "Libreria non ancora letta"
 }

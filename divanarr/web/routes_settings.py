@@ -26,7 +26,16 @@ from divanarr.catalog import build_catalog
 from divanarr.db import SCHEMA_VERSION, Repo, connect, migrate
 from divanarr.people import MAX_NAME_LENGTH, PeopleService
 from divanarr.trakt.importer import ImportSummary, TraktImportError, import_old_backup
-from divanarr.web.deps import is_htmx, lang, rebuild_catalog, render, templates
+from divanarr.web.deps import (
+    HIDE_MISSING_KEY,
+    hide_missing,
+    is_htmx,
+    lang,
+    library_source_names,
+    rebuild_catalog,
+    render,
+    templates,
+)
 
 logger = logging.getLogger("divanarr.web")
 router = APIRouter()
@@ -110,6 +119,9 @@ def _page(
         error=error,
         imported=imported,
         trakt=_trakt_row(state),
+        hide_missing=hide_missing(request),
+        library={name: count for name, (_, count) in state.repo.library_sources().items()},
+        library_names=library_source_names(request.app),
         notice=notice if notice in NOTICES else None,
     )
 
@@ -164,6 +176,12 @@ def move_account(
     state.people.move_account(account_id, target)
     rebuild_catalog(request.app)
     return _done(request, "moved")
+
+
+@router.post("/settings/library", response_model=None)
+def set_library(request: Request, hide_missing: Annotated[str, Form()] = "") -> Response:
+    request.app.state.repo.kv_set(HIDE_MISSING_KEY, hide_missing == "1")
+    return RedirectResponse("/settings", status_code=303)
 
 
 @router.post("/settings/posters/clear")
@@ -349,13 +367,13 @@ def _remove_sidecars(db_path: Path) -> None:
         Path(f"{db_path}{suffix}").unlink(missing_ok=True)
 
 
-def _open_state(db_path: Path, lock: threading.RLock):
+def _open_state(db_path: Path, lock: threading.RLock, library_sources: list[str]):
     conn = connect(db_path)
     try:
         migrate(conn)
         repo = Repo(conn, lock)
         people = PeopleService(repo)
-        return conn, repo, people, build_catalog(repo, people)
+        return conn, repo, people, build_catalog(repo, people, library_sources=library_sources)
     except Exception:
         conn.close()
         raise
@@ -430,7 +448,7 @@ def _swap_database_locked(app, db_path: Path, staged: Path, lock: threading.RLoc
         os.replace(staged, db_path)
         replaced = True
         _fsync_path(db_path.parent)
-        opened = _open_state(db_path, lock)
+        opened = _open_state(db_path, lock, library_source_names(app))
     except Exception as exc:
         logger.exception("restore failed, rolling back")
         try:
@@ -439,7 +457,7 @@ def _swap_database_locked(app, db_path: Path, staged: Path, lock: threading.RLoc
             else:
                 prev.unlink(missing_ok=True)  # live file untouched; prev is only a copy
             _remove_sidecars(db_path)
-            _assign_state(app, _open_state(db_path, lock))
+            _assign_state(app, _open_state(db_path, lock, library_source_names(app)))
         except Exception:
             logger.critical(
                 "rollback after failed restore failed (original error: %r); "

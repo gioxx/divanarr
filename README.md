@@ -12,6 +12,7 @@ Divanarr rises from the ashes of my two earlier apps, [watched-by-all](https://g
 - Poster cache with configurable size and lifetime.
 - Mobile-first UI with bottom navigation on phones and a sidebar on larger screens.
 - Light, dark and system themes; English and Italian.
+- Library filter: on refresh Divanarr reads what Jellyfin and Plex still hold. A household switch in Settings (on by default) hides titles that are in neither any more; Trakt still receives every view. Nothing is hidden until every configured server has been read, and titles without external ids are never hidden.
 - Single container, all data in one volume (SQLite database and posters).
 
 - Optional Trakt sync: send what your household watched to one or more Trakt accounts, with per-title rules.

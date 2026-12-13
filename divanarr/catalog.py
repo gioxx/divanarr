@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal
 
 from divanarr.db import Repo
 from divanarr.keys import TitleIndex
+from divanarr.library import LibraryIndex
 from divanarr.models import SeasonInfo, SourceAccount, WatchFact
 from divanarr.people import PeopleService
 
@@ -111,6 +113,7 @@ class Catalog:
         noid_shows: dict[int, dict[str, list[_F]]],
         without_ids: list[tuple[str, str]],
         built_at: datetime,
+        library: LibraryIndex | None = None,
     ) -> None:
         self._person_ids = person_ids
         self._movies = movies
@@ -122,6 +125,7 @@ class Catalog:
         self._noid_shows = noid_shows
         self._without_ids = without_ids
         self.built_at = built_at
+        self.library = library
 
     def people_without_facts(self, person_ids: list[int]) -> list[int]:
         return sorted({p for p in person_ids if not self._people_facts.get(p)})
@@ -132,13 +136,46 @@ class Catalog:
             return None
         return selected
 
-    def movies_watched_by_all(self, person_ids: list[int]) -> list[MovieRow]:
+    def _movie_present(self, by_person: dict[int, list[_F]]) -> bool:
+        assert self.library is not None
+        return any(
+            self.library.has_movie(f.fact.ids) for facts in by_person.values() for f in facts
+        )
+
+    def _show_present(self, show_id: str) -> bool:
+        assert self.library is not None
+        return any(self.library.has_show(f.fact.ids) for f in self._show_facts[show_id])
+
+    def _season_present(self, show_id: str, season: int, info: SeasonInfo) -> bool:
+        assert self.library is not None
+        if self.library.has_season(info.show_ids, season):
+            return True
+        return any(
+            self.library.has_season(f.fact.ids, season) for f in self._show_facts[show_id]
+        )
+
+    def _episodes_present(
+        self, eps: dict[tuple[int, int], list[_F]]
+    ) -> dict[tuple[int, int], list[_F]]:
+        assert self.library is not None
+        return {
+            (season, episode): facts
+            for (season, episode), facts in eps.items()
+            if any(self.library.has_episode(f.fact.ids, season, episode) for f in facts)
+        }
+
+    def movies_watched_by_all(
+        self, person_ids: list[int], *, in_library_only: bool = False
+    ) -> list[MovieRow]:
+        filtering = in_library_only and self.library is not None
         selected = self._comparable(person_ids)
         if selected is None:
             return []
         rows: list[MovieRow] = []
         for title_id, by_person in self._movies.items():
             if not selected <= by_person.keys():
+                continue
+            if filtering and not self._movie_present(by_person):
                 continue
             all_facts = [f for facts in by_person.values() for f in facts]
             chosen = _best(all_facts)
@@ -161,13 +198,18 @@ class Catalog:
         rows.sort(key=lambda r: (_desc_key(r.last_watched_at), r.title.casefold(), r.title_id))
         return rows
 
-    def seasons_complete_for_all(self, person_ids: list[int]) -> list[SeasonRow]:
+    def seasons_complete_for_all(
+        self, person_ids: list[int], *, in_library_only: bool = False
+    ) -> list[SeasonRow]:
+        filtering = in_library_only and self.library is not None
         selected = self._comparable(person_ids)
         if selected is None:
             return []
         rows: list[SeasonRow] = []
         for (show_id, season), info in self._seasons.items():
             if season <= 0 or info.episode_count <= 0:
+                continue
+            if filtering and not self._season_present(show_id, season, info):
                 continue
             per_person: list[dict[tuple[int, int], list[_F]]] = []
             complete = True
@@ -207,7 +249,8 @@ class Catalog:
         )
         return rows
 
-    def history(self, person_id: int) -> list[HistoryItem]:
+    def history(self, person_id: int, *, in_library_only: bool = False) -> list[HistoryItem]:
+        filtering = in_library_only and self.library is not None
         items: list[HistoryItem] = []
         movies_by_id: dict[str, list[_F]] = {
             tid: by_person[person_id]
@@ -215,6 +258,8 @@ class Catalog:
             if person_id in by_person
         }
         for tid, mine in movies_by_id.items():
+            if filtering and not self._movie_present(self._movies[tid]):
+                continue
             everyone = [f for facts in self._movies[tid].values() for f in facts]
             chosen = _best(everyone)
             items.append(
@@ -243,6 +288,12 @@ class Catalog:
                 )
             )
         for show_id, eps in self._shows.get(person_id, {}).items():
+            if filtering:
+                if not self._show_present(show_id):
+                    continue
+                eps = self._episodes_present(eps)
+                if not eps:
+                    continue
             mine = [f for facts in eps.values() for f in facts]
             everyone = self._show_facts[show_id]
             items.append(
@@ -273,8 +324,12 @@ class Catalog:
         items.sort(key=lambda i: (_desc_key(i.last_watched_at), i.title.casefold()))
         return items
 
-    def show_episodes(self, person_id: int, show_title_id: str) -> list[EpisodeRow]:
+    def show_episodes(
+        self, person_id: int, show_title_id: str, *, in_library_only: bool = False
+    ) -> list[EpisodeRow]:
         eps = self._shows.get(person_id, {}).get(show_title_id, {})
+        if in_library_only and self.library is not None:
+            eps = self._episodes_present(eps)
         rows = [
             EpisodeRow(
                 season=season,
@@ -292,11 +347,17 @@ class Catalog:
         return list(self._without_ids)
 
 
-def build_catalog(repo: Repo, people: PeopleService) -> Catalog:
-    with repo.lock:  # one consistent snapshot of people, facts and seasons
+def build_catalog(
+    repo: Repo, people: PeopleService, *, library_sources: Iterable[str] = ()
+) -> Catalog:
+    wanted = set(library_sources)
+    with repo.lock:  # one consistent snapshot of people, facts, seasons and inventory
         everyone = people.list()
         facts = repo.all_facts()
         seasons_in = repo.all_seasons()
+        stored = repo.library_sources()
+        # Hide nothing unless every library source has delivered its inventory.
+        library_items = repo.library_items() if wanted and wanted <= stored.keys() else None
     owner: dict[str, tuple[int, SourceAccount]] = {}
     for person in everyone:
         for account in person.accounts:
@@ -375,4 +436,5 @@ def build_catalog(repo: Repo, people: PeopleService) -> Catalog:
         noid_shows=noid_shows,
         without_ids=sorted(without),
         built_at=datetime.now(timezone.utc),
+        library=None if library_items is None else LibraryIndex.from_items(library_items),
     )
