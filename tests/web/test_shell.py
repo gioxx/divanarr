@@ -335,3 +335,11 @@ def test_header_logo_follows_the_theme_colour(client: TestClient) -> None:
     assert 'class="h-8 w-8 shrink-0 text-logo"' in header
     assert 'stroke="currentColor"' in header
     assert "<img" not in header
+
+
+def test_switches_are_square_cornered_like_the_buttons() -> None:
+    from pathlib import Path
+
+    css = (Path(__file__).parents[2] / "divanarr/web/static/css/input.css").read_text()
+    switch_css = css[css.index("  .switch {"):css.index("  .user-code {")]
+    assert "rounded-full" not in switch_css

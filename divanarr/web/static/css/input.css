@@ -487,13 +487,14 @@
 @layer components {
   /* Trakt page */
   .switch {
-    @apply relative inline-flex h-11 w-14 shrink-0 cursor-pointer items-center justify-center rounded-full;
+    @apply relative inline-flex h-11 w-14 shrink-0 cursor-pointer items-center justify-center rounded-md;
   }
+  /* Square-cornered like the buttons and segments. */
   .switch-track {
-    @apply relative block h-7 w-12 rounded-full border border-border bg-surface-2 transition-colors;
+    @apply relative block h-7 w-12 rounded-md border border-border bg-surface-2 transition-colors;
   }
   .switch-thumb {
-    @apply absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-muted transition-transform;
+    @apply absolute left-0.5 top-0.5 h-5 w-5 rounded-sm bg-muted transition-transform;
   }
   .switch[aria-checked="true"] .switch-track {
     @apply border-accent bg-accent;
