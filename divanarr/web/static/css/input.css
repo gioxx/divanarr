@@ -85,6 +85,14 @@
     @apply inline-flex min-h-6 min-w-6 items-center justify-center rounded-sm underline-offset-2 hover:text-text hover:underline;
   }
 
+  /* Account card actions: three equal columns, icon over label on phones; one row of normal buttons from sm. */
+  .card-actions {
+    @apply mt-3 grid grid-cols-3 gap-2 sm:flex sm:flex-wrap;
+  }
+  .card-action {
+    @apply w-full flex-col gap-1 px-1 py-2 text-center text-xs leading-tight sm:w-auto sm:flex-row sm:gap-2 sm:px-5 sm:py-0 sm:text-sm;
+  }
+
   .side-item {
     @apply flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium text-muted transition-colors hover:bg-surface-2 hover:text-text;
   }
