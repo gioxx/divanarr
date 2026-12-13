@@ -24,12 +24,31 @@ def _to_int(value: Any) -> int | None:
         return None
 
 
-def _ids(guids: list[Mapping[str, Any]] | None) -> ExternalIds:
+_LEGACY_AGENTS = {
+    "com.plexapp.agents.imdb": "imdb",
+    "com.plexapp.agents.themoviedb": "tmdb",
+    "com.plexapp.agents.thetvdb": "tvdb",
+}
+
+
+def _legacy_guid(guid: Any) -> list[str]:
+    """Turn a legacy agent guid into a `scheme://id` entry; tvdb keeps the show id only."""
+    agent, _, rest = str(guid or "").partition("://")
+    scheme = _LEGACY_AGENTS.get(agent)
+    value = rest.split("?", 1)[0].split("/", 1)[0]
+    return [f"{scheme}://{value}"] if scheme and value else []
+
+
+def _ids(item: Mapping[str, Any]) -> ExternalIds:
+    """Ids from the `Guid` array, or from the legacy agent `guid` when the array is absent."""
+    guids = [str(g.get("id") or "") for g in item.get("Guid") or []]
+    if not guids:
+        guids = _legacy_guid(item.get("guid"))
     tmdb: int | None = None
     imdb: str | None = None
     tvdb: int | None = None
-    for guid in guids or []:
-        scheme, _, value = str(guid.get("id") or "").partition("://")
+    for guid in guids:
+        scheme, _, value = guid.partition("://")
         if scheme == "imdb" and value:
             imdb = value
         elif scheme == "tmdb":
@@ -43,7 +62,7 @@ def _show_ids(
     episode: Mapping[str, Any], shows: Mapping[str, Mapping[str, Any]]
 ) -> ExternalIds:
     show = shows.get(str(episode.get("grandparentRatingKey")), {})
-    return _ids(show.get("Guid"))
+    return _ids(show)
 
 
 def _poster(thumb: str | None) -> str | None:
@@ -175,7 +194,7 @@ class PlexSource:
         out: list[LibraryItem] = []
         for key in await self._sections("movie"):
             for item in await self._all(key, 1):
-                out.append(LibraryItem("movie", _ids(item.get("Guid"))))
+                out.append(LibraryItem("movie", _ids(item)))
         shows, episodes = await self._episode_scan()
         for item in episodes:
             season, episode = item.get("parentIndex"), item.get("index")
@@ -204,7 +223,7 @@ class PlexSource:
             return WatchFact(
                 **common,
                 kind="movie",
-                ids=_ids(item.get("Guid")),
+                ids=_ids(item),
                 season=None,
                 episode=None,
                 poster=_poster(item.get("thumb")),
@@ -239,7 +258,7 @@ class PlexSource:
             show = shows.get(show_key)
             if show is None:
                 continue
-            ids = _ids(show.get("Guid"))
+            ids = _ids(show)
             if ids.is_empty():
                 continue
             out.append(

@@ -230,3 +230,73 @@ async def test_plex_library_reuses_the_episode_scan(settings: Settings):
         await source.aclose()
         episode_calls = [c for c in router.calls[before:] if c.request.url.params.get("type") == "4"]
     assert episode_calls == []
+
+
+@pytest.mark.parametrize(
+    ("guid", "expected"),
+    [
+        ("com.plexapp.agents.imdb://tt0133093?lang=en", ExternalIds(imdb="tt0133093")),
+        ("com.plexapp.agents.themoviedb://603?lang=en", ExternalIds(tmdb=603)),
+        ("com.plexapp.agents.thetvdb://81189/1/2?lang=en", ExternalIds(tvdb=81189)),
+        ("com.plexapp.agents.thetvdb://81189?lang=en", ExternalIds(tvdb=81189)),
+        ("plex://movie/5d776825880197001ec967c6", ExternalIds()),
+        ("local://12", ExternalIds()),
+    ],
+)
+def test_ids_fall_back_to_the_legacy_agent_guid(guid: str, expected: ExternalIds):
+    from divanarr.sources.plex import _ids
+
+    assert _ids({"guid": guid}) == expected
+    assert _ids({"guid": guid, "Guid": []}) == expected
+
+
+def test_ids_prefer_the_guid_array_over_the_legacy_guid():
+    from divanarr.sources.plex import _ids
+
+    item = {
+        "guid": "com.plexapp.agents.imdb://tt1?lang=en",
+        "Guid": [{"id": "tmdb://603"}],
+    }
+    assert _ids(item) == ExternalIds(tmdb=603)
+
+
+async def test_legacy_agent_guids_reach_facts_and_inventory(settings: Settings):
+    movies = [
+        {
+            "ratingKey": "90", "type": "movie", "title": "Old Agent",
+            "guid": "com.plexapp.agents.imdb://tt0000090?lang=en", "viewCount": 1,
+        }
+    ]
+    shows = [
+        {
+            "ratingKey": "91", "type": "show", "title": "Old Show",
+            "guid": "com.plexapp.agents.thetvdb://91?lang=en",
+        }
+    ]
+    episodes = [
+        {
+            "ratingKey": "92", "type": "episode", "title": "Pilot",
+            "grandparentRatingKey": "91", "grandparentTitle": "Old Show",
+            "guid": "com.plexapp.agents.thetvdb://91/1/1?lang=en",
+            "parentIndex": 1, "index": 1, "viewCount": 1,
+        }
+    ]
+    with respx.mock(assert_all_called=False) as router:
+        mock_plex(
+            router,
+            movies={"MediaContainer": {"totalSize": 1, "Metadata": movies}},
+            shows={"MediaContainer": {"totalSize": 1, "Metadata": shows}},
+            episodes={"MediaContainer": {"totalSize": 1, "Metadata": episodes}},
+        )
+        source = PlexSource(settings)
+        facts = await source.watched(ADMIN)
+        items = await source.library()
+        await source.aclose()
+    assert sorted((f.kind, f.ids) for f in facts) == [
+        ("episode", ExternalIds(tvdb=91)),
+        ("movie", ExternalIds(imdb="tt0000090")),
+    ]
+    assert sorted((i.kind, i.ids) for i in items) == [
+        ("episode", ExternalIds(tvdb=91)),
+        ("movie", ExternalIds(imdb="tt0000090")),
+    ]
