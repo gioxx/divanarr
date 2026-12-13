@@ -326,3 +326,12 @@ def test_sidebar_footer_shows_repo_and_version_only(client: TestClient) -> None:
     assert 'href="https://github.com/gioxx/divanarr"' in footer
     assert 'rel="noopener noreferrer"' in footer
     assert "AGPL" not in footer and "©" not in footer
+
+
+
+def test_header_logo_follows_the_theme_colour(client: TestClient) -> None:
+    body = client.get("/all").text
+    header = body[body.index("<header"):body.index("</header>")]
+    assert 'class="h-8 w-8 shrink-0 text-logo"' in header
+    assert 'stroke="currentColor"' in header
+    assert "<img" not in header

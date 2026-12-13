@@ -51,7 +51,13 @@
     <div class="palette-stripe" aria-hidden="true"></div>
     <div class="flex h-14 items-center gap-0.5 border-b border-border pl-3 pr-3 sm:gap-1 sm:pl-4 sm:pr-4">
       <a href="/all" class="mr-auto flex min-h-11 min-w-0 items-center gap-2 rounded-md pr-2" aria-label="{{ t('app.title') }}">
-        <img src="/static/img/logo.svg" alt="" class="h-8 w-8 shrink-0" width="32" height="32">
+        <svg class="h-8 w-8 shrink-0 text-logo" viewBox="0 0 64 64" width="32" height="32" aria-hidden="true" focusable="false">
+          <g fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+            <path d="M10 30v-8a6 6 0 0 1 6-6h32a6 6 0 0 1 6 6v8"/>
+            <path d="M6 30a5 5 0 0 1 10 0v6h32v-6a5 5 0 0 1 10 0v14H6z"/>
+            <path d="M12 44v6M52 44v6"/>
+          </g>
+        </svg>
         <span class="truncate font-sans text-lg font-semibold tracking-tight">divanarr<span aria-hidden="true" class="text-accent">_</span></span>
       </a>
       {% include "_status_chip.html" %}

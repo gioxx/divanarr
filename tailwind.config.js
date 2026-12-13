@@ -15,6 +15,7 @@ module.exports = {
         muted: "var(--text-muted)",
         border: "var(--border)",
         accent: "var(--accent)",
+        logo: "var(--logo)",
         "accent-text": "var(--accent-text)",
         danger: "var(--danger)",
         ok: "var(--ok)",
