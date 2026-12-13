@@ -12,14 +12,15 @@
       <form method="post" action="/trakt/{{ a.id }}/delete" class="contents" data-confirm="{{ t('trakt.delete.confirm', user=a.username) }}">
         <button type="submit" class="card-action text-danger" aria-label="{{ t('trakt.delete.label', user=a.username) }}" title="{{ t('trakt.delete.button') }}">{{ icon("trash", "h-[18px] w-[18px] shrink-0") }}<span class="card-action-label">{{ t('trakt.delete.button') }}</span></button>
       </form>
+      {#- Pause/resume sits in the row as a fourth action, same size as the others; the state shows as
+          icon and colour, the hover label says it in words, aria-checked tells assistive tech. -#}
+      <form method="post" action="/trakt/{{ a.id }}/enabled" class="contents">
+        <input type="hidden" name="enabled" value="{{ '0' if a.enabled else '1' }}">
+        {%- set state = t('trakt.enabled.on') if a.enabled else t('trakt.enabled.off') %}
+        <button type="submit" class="card-action card-toggle" role="switch" aria-checked="{{ 'true' if a.enabled else 'false' }}"
+                aria-label="{{ t('trakt.enabled.switch', user=a.username) }}" title="{{ state }}">{{ icon("play" if a.enabled else "pause", "h-[18px] w-[18px] shrink-0") }}<span class="card-action-label" aria-hidden="true">{{ state }}</span></button>
+      </form>
     </div>
-    <form method="post" action="/trakt/{{ a.id }}/enabled" class="contents">
-      <input type="hidden" name="enabled" value="{{ '0' if a.enabled else '1' }}">
-      <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if a.enabled else 'false' }}"
-              aria-label="{{ t('trakt.enabled.switch', user=a.username) }}">
-        <span class="switch-track"><span class="switch-thumb"></span></span>
-      </button>
-    </form>
   </div>
   <p class="mt-1 text-sm text-muted">
     {%- if a.last %}

@@ -156,6 +156,8 @@
   "trakt.sync.now": "Sync now",
   "trakt.sync.now_for": "Sync now, {user}",
   "trakt.enabled.switch": "Automatic sync for {user}",
+  "trakt.enabled.on": "Active",
+  "trakt.enabled.off": "Paused",
   "trakt.account.link": "Details for {user}",
   "trakt.account.settings": "Settings",
   "trakt.account.settings_for": "Settings for {user}",

@@ -52,7 +52,8 @@ Some icons are copied from Lucide, others are redrawn from Lucide or Feather
 shapes on the same 24px grid; the remaining icons were drawn for Divanarr.
   Copied: github, link (link; from Feather), grid (layout-grid),
           up (chevron-up; from Feather), down (chevron-down; from Feather),
-          edit (Feather edit-3), close (x; from Feather), plus (from Feather)
+          edit (Feather edit-3), close (x; from Feather), plus (from Feather),
+          play (from Feather), pause (from Feather)
   Adapted: refresh (rotate-cw), history, light (sun), dark (Feather moon),
            globe, user (user-round), all (users), alert (triangle-alert)
 

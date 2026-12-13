@@ -445,8 +445,8 @@ def test_switch_thumb_is_centred_in_its_track() -> None:
 
     css = (Path(__file__).parents[2] / "divanarr/web/static/css/input.css").read_text()
     switch_css = css[css.index("  .switch {"):css.index("  .user-code {")]
-    # Track 72x44 (same height as the card action buttons) with a 1px border leaves 70x42
-    # inside; a 36px thumb at 3px gives 3px gaps and travels 28px.
-    assert "h-11 w-[72px]" in switch_css and "border border-border" in switch_css
-    assert "left-[3px] top-[3px] h-9 w-9" in switch_css
-    assert "translateX(28px)" in switch_css
+    # Track 48x28 with a 1px border leaves 46x26 inside; a 22px thumb at 2px gives
+    # 2px gaps and travels 20px.
+    assert "h-7 w-12" in switch_css and "border border-border" in switch_css
+    assert "left-0.5 top-0.5 h-[22px] w-[22px]" in switch_css
+    assert "translateX(20px)" in switch_css

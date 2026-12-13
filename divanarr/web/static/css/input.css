@@ -189,6 +189,13 @@
   .card-action {
     @apply inline-flex h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface px-3 text-sm font-semibold text-text transition-colors hover:bg-surface-2;
   }
+  /* Pause/resume action: accent while the account syncs, muted while paused. */
+  .card-toggle[aria-checked="true"] {
+    @apply border-accent text-accent;
+  }
+  .card-toggle[aria-checked="false"] {
+    @apply text-muted;
+  }
   .card-action-label {
     @apply max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-200;
   }
@@ -591,23 +598,23 @@
 @layer components {
   /* Trakt page */
   .switch {
-    @apply relative inline-flex h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md;
+    @apply relative inline-flex h-11 w-14 shrink-0 cursor-pointer items-center justify-center rounded-md;
   }
   /* Square-cornered like the buttons and segments. */
   .switch-track {
-    @apply relative block h-11 w-[72px] rounded-md border border-border bg-surface-2 transition-colors;
+    @apply relative block h-7 w-12 rounded-md border border-border bg-surface-2 transition-colors;
   }
-  /* Track is 72x44, the height of the card action buttons beside it; inside the 1px border
-     that leaves 70x42, so a 36px thumb at 3px has 3px on every side and travels 28px. */
+  /* Track is 48x28; inside the 1px border that leaves 46x26, so a 22px thumb at 2px
+     has 2px on every side and travels 20px. The 56x44 button around it is the touch target. */
   .switch-thumb {
-    @apply absolute left-[3px] top-[3px] h-9 w-9 rounded-sm bg-muted transition-transform;
+    @apply absolute left-0.5 top-0.5 h-[22px] w-[22px] rounded-sm bg-muted transition-transform;
   }
   .switch[aria-checked="true"] .switch-track {
     @apply border-accent bg-accent;
   }
   .switch[aria-checked="true"] .switch-thumb {
     @apply bg-accent-text;
-    transform: translateX(28px);
+    transform: translateX(20px);
   }
   .user-code {
     @apply select-all break-all text-center font-mono text-3xl font-bold tracking-widest sm:text-4xl;

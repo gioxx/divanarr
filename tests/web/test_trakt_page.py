@@ -376,6 +376,19 @@ def test_account_card_actions_are_icons_with_hidden_labels_in_header(tclient: Te
         assert path in header
 
 
+def test_account_pause_is_a_card_action_not_a_switch_track(tclient: TestClient) -> None:
+    account_id = _account(tclient)
+    card = tclient.get("/trakt").text.split('<li class="card">', 1)[1].split("</li>", 1)[0]
+    actions = card[card.index('class="card-actions"'):]
+    assert f'action="/trakt/{account_id}/enabled"' in actions
+    assert 'class="card-action card-toggle" role="switch" aria-checked="true"' in actions
+    assert "switch-track" not in card
+    assert "Active" in actions or "Attivo" in actions
+    tclient.post(f"/trakt/{account_id}/enabled", data={"enabled": "0"})
+    card = tclient.get("/trakt").text.split('<li class="card">', 1)[1].split("</li>", 1)[0]
+    assert 'aria-checked="false"' in card and ("Paused" in card or "In pausa" in card)
+
+
 def _recent_item(body: str, title: str) -> str:
     section = body.split('id="recent-title"', 1)[1].split("</section>", 1)[0]
     return next(li for li in section.split("<li>")[1:] if title in li)
