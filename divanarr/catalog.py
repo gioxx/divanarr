@@ -69,6 +69,11 @@ class _F:
     direct: bool
 
 
+def _noid_present(facts: list[_F]) -> bool:
+    """A title without ids is confirmed only by a server that lists library items."""
+    return any(f.source != "tracearr" for f in facts)
+
+
 def _latest(values) -> datetime | None:
     present = [v for v in values if v is not None]
     return max(present) if present else None
@@ -275,6 +280,8 @@ class Catalog:
                 )
             )
         for (title, year), mine in self._noid_movies.get(person_id, {}).items():
+            if filtering and not _noid_present(mine):
+                continue
             items.append(
                 HistoryItem(
                     kind="movie",
@@ -309,6 +316,8 @@ class Catalog:
                 )
             )
         for show_title, mine in self._noid_shows.get(person_id, {}).items():
+            if filtering and not _noid_present(mine):
+                continue
             items.append(
                 HistoryItem(
                     kind="show",

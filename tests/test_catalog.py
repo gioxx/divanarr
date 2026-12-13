@@ -301,3 +301,52 @@ def test_season_disappears_when_none_of_its_episodes_is_in_the_library(repo):
     both = [ids["alice"], ids["bob"]]
     assert [r.season for r in catalog.seasons_complete_for_all(both)] == [2, 1]
     assert [r.season for r in catalog.seasons_complete_for_all(both, in_library_only=True)] == [2]
+
+
+def _noid_catalog(repo, *, source_accounts, library=True, sources=("jellyfin",)):
+    """Alice (jellyfin and, when asked, tracearr) with no-id facts on the given accounts."""
+    from divanarr.library import LibraryItem
+
+    people, ids = _setup(repo)
+    repo.upsert_accounts([_acc("tr-alice", "tracearr", "alice")], seen_at=NOW)
+    people.sync_new_accounts()
+    for account in source_accounts:
+        repo.replace_facts(
+            account,
+            [
+                _movie(account, "Obscure", ExternalIds(), _t(2)),
+                _ep(account, "Hidden Show", ExternalIds(), 1, 1, _t(3)),
+            ],
+        )
+    if library:
+        repo.replace_library("jellyfin", [LibraryItem("movie", ExternalIds(tmdb=1))], NOW)
+    return build_catalog(repo, people, library_sources=sources), ids["alice"]
+
+
+def test_history_hides_tracearr_only_noid_movie_when_switch_on(repo):
+    catalog, alice = _noid_catalog(repo, source_accounts=["tr-alice"])
+    assert len(catalog.history(alice)) == 2
+    assert [i for i in catalog.history(alice, in_library_only=True) if i.kind == "movie"] == []
+
+
+def test_history_keeps_noid_movie_with_a_plex_or_jellyfin_fact(repo):
+    catalog, alice = _noid_catalog(repo, source_accounts=["jf-alice", "tr-alice"])
+    kept = catalog.history(alice, in_library_only=True)
+    assert {(i.kind, i.title) for i in kept} == {("movie", "Obscure"), ("show", "Hidden Show")}
+
+
+def test_history_hides_tracearr_only_noid_show(repo):
+    catalog, alice = _noid_catalog(repo, source_accounts=["tr-alice"])
+    assert [i for i in catalog.history(alice, in_library_only=True) if i.kind == "show"] == []
+
+
+def test_noid_titles_visible_when_library_is_none(repo):
+    catalog, alice = _noid_catalog(repo, source_accounts=["tr-alice"], library=False)
+    assert catalog.library is None
+    assert len(catalog.history(alice, in_library_only=True)) == 2
+
+
+def test_noid_titles_visible_when_switch_off(repo):
+    catalog, alice = _noid_catalog(repo, source_accounts=["tr-alice"])
+    assert catalog.library is not None
+    assert len(catalog.history(alice, in_library_only=False)) == 2
