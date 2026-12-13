@@ -279,7 +279,13 @@ def test_migration_4_adds_account_defaults_to_existing_rows(tmp_path: Path):
     )
     c.commit()
     migrate(c)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert c.execute("PRAGMA user_version").fetchone()[0] == db_module.SCHEMA_VERSION
     row = c.execute("SELECT default_movie_send, default_show_send FROM trakt_accounts").fetchone()
     assert (row[0], row[1]) == (1, 0)
     c.close()
+
+
+def test_migration_5_adds_links_table(conn):
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(links)")}
+    assert columns == {"id", "name", "url", "icon", "position"}
+    assert db_module.SCHEMA_VERSION == 5

@@ -1,0 +1,16 @@
+Third-party notices
+===================
+
+Third-party material bundled with Divanarr, with its source and license.
+
+Service logos
+-------------
+Files: divanarr/web/static/img/apps/*.svg
+Source: Dashboard Icons by homarr-labs
+        https://github.com/homarr-labs/dashboard-icons (svg/ folder)
+License: Apache License 2.0, a copy of which is in
+         divanarr/web/static/img/apps/LICENSE
+
+The files are unmodified. The logos are trademarks of their respective projects
+and owners. They are shown only to identify the services a user links to; their
+use does not imply any endorsement of or affiliation with Divanarr.

@@ -153,7 +153,18 @@ ALTER TABLE trakt_accounts ADD COLUMN default_movie_send INTEGER NOT NULL DEFAUL
 ALTER TABLE trakt_accounts ADD COLUMN default_show_send INTEGER NOT NULL DEFAULT 0;
 """
 
-_MIGRATIONS: list[str] = [_MIGRATION_1, _MIGRATION_2, _MIGRATION_3, _MIGRATION_4]
+# Quick links to the user's other services, shown in the sidebar (see divanarr/links.py).
+_MIGRATION_5 = """
+CREATE TABLE links (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    icon TEXT NOT NULL,
+    position INTEGER NOT NULL
+);
+"""
+
+_MIGRATIONS: list[str] = [_MIGRATION_1, _MIGRATION_2, _MIGRATION_3, _MIGRATION_4, _MIGRATION_5]
 SCHEMA_VERSION = len(_MIGRATIONS)
 
 

@@ -482,6 +482,75 @@
   .file-row-submit {
     @apply inline-flex min-w-11 shrink-0 items-center justify-center gap-2 border-l border-border bg-surface-2 px-3 text-sm font-semibold text-text transition-colors hover:bg-border sm:px-4;
   }
+
+  /* Links card. A row is logo + name/URL + four 40px actions; below sm the actions wrap to a
+     second line. Edit (a <details> summary) and delete follow the row in the DOM, so they are
+     placed over the two empty slots: focus order stays up, down, edit, (edit form), delete. */
+  .link-row {
+    @apply relative py-3;
+  }
+  .link-row-main {
+    @apply flex flex-wrap items-center gap-x-3 gap-y-2;
+  }
+  .link-logo {
+    @apply flex h-5 w-5 shrink-0 items-center justify-center;
+  }
+  .link-text {
+    @apply min-w-0 flex-1 basis-[calc(100%-2rem)] sm:basis-0;
+  }
+  .link-name {
+    @apply block truncate font-semibold leading-6 underline-offset-2 hover:underline;
+  }
+  .link-url {
+    @apply truncate font-mono text-xs leading-4 text-muted;
+  }
+  .link-actions {
+    @apply ml-auto flex shrink-0 gap-2;
+  }
+  .link-actions .btn-icon:disabled {
+    @apply cursor-not-allowed border-dashed bg-transparent text-border hover:bg-transparent hover:text-border;
+  }
+  .link-action-slot {
+    @apply h-10 w-10;
+  }
+  .link-edit-toggle,
+  .link-delete {
+    @apply absolute top-[3.75rem] sm:top-3;
+  }
+  .link-edit-toggle {
+    @apply right-12 cursor-pointer list-none;
+  }
+  .link-edit-toggle::-webkit-details-marker {
+    display: none;
+  }
+  .link-edit[open] .link-edit-toggle {
+    @apply border-accent text-text;
+  }
+  .link-delete {
+    @apply right-0;
+  }
+  .link-form {
+    @apply flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end;
+  }
+  .link-form-title {
+    @apply sm:basis-full;
+  }
+  /* One row at sm and up; a field wraps to the next line before it gets too narrow. */
+  .link-field {
+    @apply flex min-w-0 flex-col gap-1 sm:flex-[1_1_8rem];
+  }
+  .link-field-url {
+    @apply sm:flex-[2_1_12rem];
+  }
+  .link-field-icon {
+    @apply sm:flex-[1_1_11rem];
+  }
+  .link-label {
+    @apply text-xs font-semibold text-muted;
+  }
+  .link-form-buttons {
+    @apply flex gap-3;
+  }
 }
 
 @layer components {

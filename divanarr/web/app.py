@@ -16,6 +16,7 @@ from starlette.responses import Response
 from divanarr import __version__
 from divanarr.config import Settings
 from divanarr.db import Repo, connect, migrate
+from divanarr.links import LinksService
 from divanarr.people import PeopleService
 from divanarr.posters import PosterCache
 from divanarr.refresh import Refresher
@@ -96,6 +97,7 @@ def create_app(
         state.conn = conn
         state.repo = repo
         state.people = people
+        state.links = LinksService(repo)
         state.tasks = set()
         state.sources = active_sources
         state.trakt_client = None

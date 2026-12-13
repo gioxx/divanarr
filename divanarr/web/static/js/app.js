@@ -17,10 +17,12 @@
   });
 })();
 
-// Forms with data-confirm ask before they submit (restore backup).
+// Forms with data-confirm ask before they submit (restore backup). A form htmx already
+// handled (and asked through hx-confirm) arrives here with the default prevented.
 (function () {
   "use strict";
   document.addEventListener("submit", function (event) {
+    if (event.defaultPrevented) return;
     var message = event.target.getAttribute && event.target.getAttribute("data-confirm");
     if (message && !window.confirm(message)) event.preventDefault();
   });
@@ -116,5 +118,25 @@
     if (!source || !source.matches || !source.matches(".filter-chip, .filter-clear")) return;
     var count = document.getElementById("titles-count");
     if (count) count.focus();
+  });
+})();
+
+// Cards marked data-swap-errors re-render themselves on a 400 (the form with its message),
+// so htmx swaps that response instead of dropping it. A Cancel button with
+// data-details-close resets its form and closes the enclosing <details>.
+(function () {
+  "use strict";
+  document.addEventListener("htmx:beforeSwap", function (event) {
+    var target = event.detail.target;
+    if (event.detail.xhr.status === 400 && target && target.hasAttribute("data-swap-errors")) {
+      event.detail.shouldSwap = true;
+      event.detail.isError = false;
+    }
+  });
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-details-close]");
+    if (!button) return;
+    var details = button.closest("details");
+    if (details) details.open = false;
   });
 })();

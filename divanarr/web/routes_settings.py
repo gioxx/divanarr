@@ -1,4 +1,4 @@
-"""Settings page: people, sources, diagnostics, maintenance, backup and restore."""
+"""Settings page: people, sources, links, diagnostics, maintenance, backup and restore."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from divanarr import db as db_module
 from divanarr import i18n
 from divanarr.catalog import build_catalog
 from divanarr.db import SCHEMA_VERSION, Repo, connect, migrate
+from divanarr.links import ICON_LABELS, ICONS, LinkError, LinksService
 from divanarr.people import MAX_NAME_LENGTH, PeopleService
 from divanarr.trakt.importer import ImportSummary, TraktImportError, import_old_backup
 from divanarr.trakt.sync import source_data
@@ -50,7 +51,10 @@ RUN_ORDER = ("jellyfin", "plex", "tracearr", "tracearr-seasons", "tracearr-plays
 REQUIRED_TABLES = frozenset(
     {"accounts", "people", "person_accounts", "kv", "watch_facts", "seasons", "refresh_runs"}
 )
+# Not required of an old backup (migrate() adds them), but checked once it is upgraded.
+UPGRADED_TABLES = frozenset({"links"})
 NOTICES = frozenset({"renamed", "moved", "cleared", "restored"})
+LINK_DIRECTIONS = ("up", "down")
 
 
 class RestoreError(Exception):
@@ -98,12 +102,26 @@ def _trakt_accounts(state) -> list:
     return [] if store is None else store.list_accounts()
 
 
+def _links_context(
+    request: Request, link_error: str | None = None, link_form: dict | None = None
+) -> dict:
+    """What partials/links_card.html needs; `link_form` is a refused submission to show again."""
+    return {
+        "links": request.app.state.links.list(),
+        "link_icons": ICONS,
+        "link_icon_labels": ICON_LABELS,
+        "link_error": link_error,
+        "link_form": link_form,
+    }
+
+
 def _page(
     request: Request,
     *,
     status_code: int = 200,
     error: str | None = None,
     imported: ImportSummary | None = None,
+    links_ctx: dict | None = None,
 ) -> HTMLResponse:
     state = request.app.state
     people = state.people.list()
@@ -132,6 +150,7 @@ def _page(
         library={name: count for name, (_, count) in state.repo.library_sources().items()},
         library_names=library_source_names(request.app),
         notice=notice if notice in NOTICES else None,
+        **(links_ctx or _links_context(request)),
     )
 
 
@@ -229,6 +248,89 @@ def set_trakt_default(
     return RedirectResponse("/settings", status_code=303)
 
 
+def _link_id(raw: str) -> int | None:
+    """A path id as an int, or None when it cannot name a link (non-ASCII, signed, too long)."""
+    if not (raw.isascii() and raw.isdecimal()) or len(raw) > 19:  # SQLite's largest integer
+        return None
+    return int(raw)
+
+
+def _links_done(request: Request) -> Response:
+    if is_htmx(request):
+        return render(request, "partials/links_card.html", **_links_context(request))
+    return RedirectResponse("/settings", status_code=303)
+
+
+def _links_refused(request: Request, exc: LinkError, form: dict) -> HTMLResponse:
+    message = i18n.t(lang(request), exc.key)
+    ctx = _links_context(request, message, form)
+    if is_htmx(request):
+        return render(request, "partials/links_card.html", status_code=400, **ctx)
+    return _page(request, status_code=400, links_ctx=ctx)
+
+
+@router.post("/settings/links", response_model=None)
+def add_link(
+    request: Request,
+    name: Annotated[str, Form()] = "",
+    url: Annotated[str, Form()] = "",
+    icon: Annotated[str, Form()] = "",
+) -> Response:
+    try:
+        request.app.state.links.add(name, url, icon)
+    except LinkError as exc:
+        return _links_refused(request, exc, {"id": None, "name": name, "url": url, "icon": icon})
+    return _links_done(request)
+
+
+@router.post("/settings/links/{link_id}", response_model=None)
+def update_link(
+    request: Request,
+    link_id: str,
+    name: Annotated[str, Form()] = "",
+    url: Annotated[str, Form()] = "",
+    icon: Annotated[str, Form()] = "",
+) -> Response:
+    target = _link_id(link_id)
+    if target is None:
+        return Response("unknown link", status_code=404)
+    try:
+        request.app.state.links.update(target, name, url, icon)
+    except (LookupError, OverflowError):
+        return Response("unknown link", status_code=404)
+    except LinkError as exc:
+        return _links_refused(request, exc, {"id": target, "name": name, "url": url, "icon": icon})
+    return _links_done(request)
+
+
+@router.post("/settings/links/{link_id}/move", response_model=None)
+def move_link(
+    request: Request, link_id: str, direction: Annotated[str, Form()] = ""
+) -> Response:
+    target = _link_id(link_id)
+    if target is None:
+        return Response("unknown link", status_code=404)
+    if direction not in LINK_DIRECTIONS:
+        return Response("invalid direction", status_code=400)
+    try:
+        request.app.state.links.move(target, direction)
+    except (LookupError, OverflowError):
+        return Response("unknown link", status_code=404)
+    return _links_done(request)
+
+
+@router.post("/settings/links/{link_id}/delete", response_model=None)
+def delete_link(request: Request, link_id: str) -> Response:
+    target = _link_id(link_id)
+    if target is None:
+        return Response("unknown link", status_code=404)
+    try:
+        request.app.state.links.delete(target)
+    except (LookupError, OverflowError):
+        return Response("unknown link", status_code=404)
+    return _links_done(request)
+
+
 @router.post("/settings/posters/clear")
 def clear_posters(request: Request) -> Response:
     request.app.state.posters.clear()
@@ -291,7 +393,7 @@ def _reference_columns() -> dict[str, set[str]]:
         db_module.migrate(ref)
         return {
             table: {r[1] for r in ref.execute(f"PRAGMA table_info({table})")}
-            for table in REQUIRED_TABLES
+            for table in REQUIRED_TABLES | UPGRADED_TABLES
         }
     finally:
         ref.close()
@@ -376,6 +478,7 @@ def _validate_database(path: Path) -> None:
             people.monitored()
             build_catalog(repo, people)
             repo.library_items()
+            LinksService(repo).list()
         except Exception:
             raise RestoreError("settings.error.sqlite") from None
     except sqlite3.Error:
@@ -430,6 +533,7 @@ def _assign_state(app, opened) -> None:
     state = app.state
     state.conn, state.repo, state.people, state.catalog = conn, repo, people, catalog
     state.refresher.rebind(repo, people)
+    state.links.rebind(repo)
     syncer = getattr(state, "trakt_syncer", None)
     if syncer is not None:
         syncer.rebind(repo, people)

@@ -1,0 +1,123 @@
+from pathlib import Path
+
+import pytest
+
+from divanarr.db import Repo, connect, migrate
+from divanarr.links import ICONS, LinkError, LinksService
+
+URL = "https://app.example.local/"
+
+
+@pytest.fixture
+def links(tmp_path: Path):
+    conn = connect(tmp_path / "test.db")
+    migrate(conn)
+    yield LinksService(Repo(conn))
+    conn.close()
+
+
+def test_add_trims_and_appends_in_order(links: LinksService) -> None:
+    links.add(" Sonarr ", URL, "sonarr")
+    links.add("Radarr", URL, "radarr")
+    listed = links.list()
+    assert [link.name for link in listed] == ["Sonarr", "Radarr"]
+    assert [link.position for link in listed] == [0, 1]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "javascript:alert(1)",
+        "data:text/html,x",
+        "//evil.example.local",
+        "ftp://x.example.local",
+        "https://",
+        "https://" + "a" * 2050,
+    ],
+)
+def test_rejects_bad_urls(links: LinksService, url: str) -> None:
+    with pytest.raises(LinkError):
+        links.add("X", url, "link")
+    assert links.list() == []
+
+
+def test_accepts_http_and_https_with_port_and_path(links: LinksService) -> None:
+    a = links.add("A", " http://sonarr.example.local:8989/ ", "sonarr")
+    b = links.add("B", "https://radarr.example.local/app?x=1", "radarr")
+    assert a.url == "http://sonarr.example.local:8989/"
+    assert b.url == "https://radarr.example.local/app?x=1"
+    assert [link.url for link in links.list()] == [a.url, b.url]
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 41])
+def test_rejects_empty_and_long_names(links: LinksService, name: str) -> None:
+    with pytest.raises(LinkError) as caught:
+        links.add(name, URL, "link")
+    assert caught.value.key
+    assert links.list() == []
+
+
+def test_name_of_40_characters_is_accepted(links: LinksService) -> None:
+    assert links.add("x" * 40, URL, "link").name == "x" * 40
+
+
+def test_unknown_icon_falls_back_to_link(links: LinksService) -> None:
+    assert ICONS[0] == "link"
+    assert links.add("X", URL, "nope").icon == "link"
+    assert links.add("Y", URL, "sonarr").icon == "sonarr"
+
+
+def test_limit_is_30(links: LinksService) -> None:
+    for i in range(30):
+        links.add(f"L{i}", URL, "link")
+    with pytest.raises(LinkError):
+        links.add("L30", URL, "link")
+    assert len(links.list()) == 30
+
+
+def test_update_changes_fields_and_validates(links: LinksService) -> None:
+    link = links.add("A", URL, "sonarr")
+    updated = links.update(link.id, " B ", "https://b.example.local/", "radarr")
+    assert (updated.name, updated.url, updated.icon, updated.position) == (
+        "B", "https://b.example.local/", "radarr", 0,
+    )
+    with pytest.raises(LinkError):
+        links.update(link.id, "B", "javascript:alert(1)", "radarr")
+    assert links.list() == [updated]
+
+
+def test_move_swaps_neighbours_and_ignores_edges(links: LinksService) -> None:
+    a, b, c = (links.add(n, URL, "link") for n in ("A", "B", "C"))
+    links.move(a.id, "up")
+    links.move(c.id, "down")
+    assert [link.name for link in links.list()] == ["A", "B", "C"]
+    links.move(a.id, "down")
+    assert [link.name for link in links.list()] == ["B", "A", "C"]
+    assert [link.position for link in links.list()] == [0, 1, 2]
+    links.move(c.id, "up")
+    assert [link.name for link in links.list()] == ["B", "C", "A"]
+    assert b.id in {link.id for link in links.list()}
+
+
+def test_delete_keeps_positions_contiguous(links: LinksService) -> None:
+    _, b, _ = (links.add(n, URL, "link") for n in ("A", "B", "C"))
+    links.delete(b.id)
+    listed = links.list()
+    assert [link.name for link in listed] == ["A", "C"]
+    assert [link.position for link in listed] == [0, 1]
+
+
+def test_unknown_id_raises_lookup_error(links: LinksService) -> None:
+    with pytest.raises(LookupError):
+        links.update(999, "A", URL, "link")
+    with pytest.raises(LookupError):
+        links.move(999, "up")
+    with pytest.raises(LookupError):
+        links.delete(999)
+
+
+def test_rejects_control_characters_spaces_and_missing_slashes(links: LinksService) -> None:
+    for url in ("https://a.example.local/\nx", "https://a b.example.local/", "http:/x"):
+        with pytest.raises(LinkError):
+            links.add("X", url, "link")
+    assert links.list() == []
