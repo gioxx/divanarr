@@ -537,6 +537,19 @@ def test_restore_rejects_crafted_monitored_value(seeded: TestClient, tmp_path: P
     assert "alice" in {p.name for p in seeded.app.state.people.list()}
 
 
+def test_restore_rejects_malformed_library_ids(seeded: TestClient, tmp_path: Path) -> None:
+    for value in ("not json", "[1]"):
+        payload = _db_with(
+            tmp_path,
+            "INSERT INTO library_items (source, kind, ids, season, episode) "
+            f"VALUES ('jellyfin', 'movie', '{value}', NULL, NULL);",
+        )
+        response = _restore(seeded, _zip_with({"divanarr.db": payload}))
+        assert response.status_code == 400, value
+        assert "is not a healthy SQLite database" in response.text
+    assert "alice" in {p.name for p in seeded.app.state.people.list()}
+
+
 def _v1_file(path: Path, extra: str = "") -> Path:
     from divanarr import db as db_module
 

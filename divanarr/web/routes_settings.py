@@ -330,6 +330,7 @@ def _validate_database(path: Path) -> None:
             people = PeopleService(repo)
             people.monitored()
             build_catalog(repo, people)
+            repo.library_items()
         except Exception:
             raise RestoreError("settings.error.sqlite") from None
     except sqlite3.Error:
