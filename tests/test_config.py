@@ -60,3 +60,27 @@ def test_settings_rejects_negative_mirror_window():
             "JELLYFIN_URL": "http://j.example.local", "JELLYFIN_APIKEY": "k",
             "MIRROR_WINDOW_HOURS": "-1",
         })
+
+
+def test_allowed_hosts_default_to_any():
+    s = load_settings({"JELLYFIN_URL": "http://j.example.local", "JELLYFIN_APIKEY": "k"})
+    assert s.allowed_hosts == ()
+
+
+def test_allowed_hosts_are_split_trimmed_and_lowercased():
+    s = load_settings(
+        {
+            "JELLYFIN_URL": "http://j.example.local",
+            "JELLYFIN_APIKEY": "k",
+            "ALLOWED_HOSTS": " Divanarr.Example.local, 10.0.0.5 ,,lan.example.local ",
+        }
+    )
+    assert s.allowed_hosts == ("divanarr.example.local", "10.0.0.5", "lan.example.local")
+
+
+def test_allowed_hosts_reject_ports_and_schemes():
+    for bad in ("divanarr.example.local:8090", "https://divanarr.example.local"):
+        with pytest.raises(ValueError, match="ALLOWED_HOSTS"):
+            load_settings(
+                {"JELLYFIN_URL": "http://j.example.local", "JELLYFIN_APIKEY": "k", "ALLOWED_HOSTS": bad}
+            )

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import Response
 
 from divanarr import __version__
@@ -150,6 +151,14 @@ def create_app(
 
     app = FastAPI(title="Divanarr", version=__version__, lifespan=lifespan)
     app.add_middleware(SameOriginMiddleware)
+    if settings.allowed_hosts:
+        # DNS rebinding guard: a request whose Host is not listed never reaches the app.
+        # Loopback stays allowed for the container healthcheck.
+        app.add_middleware(
+            TrustedHostMiddleware,
+            allowed_hosts=[*settings.allowed_hosts, "localhost", "127.0.0.1"],
+            www_redirect=False,
+        )
     # Added last so it wraps everything, the 403s of SameOriginMiddleware included.
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_exception_handler(Exception, server_error_handler)

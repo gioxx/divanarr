@@ -24,6 +24,7 @@ class Settings:
     trakt_api_url: str = "https://api.trakt.tv"
     mirror_window_hours: int = 24
     trakt_events: bool = True
+    allowed_hosts: tuple[str, ...] = ()
 
     @property
     def has_tracearr(self) -> bool:
@@ -48,6 +49,14 @@ def _url(value: str | None) -> str | None:
     return value.rstrip("/") or None
 
 
+def _hosts(value: str | None) -> tuple[str, ...]:
+    hosts = tuple(h.strip().lower() for h in (value or "").split(",") if h.strip())
+    for host in hosts:
+        if ":" in host or "/" in host:
+            raise ValueError(f"ALLOWED_HOSTS takes bare host names, without scheme or port: {host}")
+    return hosts
+
+
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     settings = Settings(
         data_dir=Path(env.get("DATA_DIR", "/data")),
@@ -69,6 +78,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         mirror_window_hours=int(env.get("MIRROR_WINDOW_HOURS", "24")),
         trakt_events=env.get("TRAKT_EVENTS", "true").strip().lower()
         not in ("0", "false", "no", "off"),
+        allowed_hosts=_hosts(env.get("ALLOWED_HOSTS")),
     )
     if not (settings.has_tracearr or settings.has_jellyfin or settings.has_plex):
         raise ValueError("No media source configured: set Tracearr, Jellyfin or Plex URL and key")

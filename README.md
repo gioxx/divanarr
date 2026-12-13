@@ -48,6 +48,7 @@ All configuration is through environment variables.
 | `MIRROR_WINDOW_HOURS` | `24` | Window in hours for matching plays across servers; must be 0 or more. |
 | `TRAKT_EVENTS` | `true` | Listen to Tracearr events to refresh early after a stream stops. |
 | `PORT` | `8090` | HTTP port. |
+| `ALLOWED_HOSTS` | | Comma-separated host names the app answers to, e.g. `divanarr.example.local,192.0.2.10`. Bare names only, no scheme or port. Requests for any other host get a 400, which blocks DNS rebinding. `localhost` and `127.0.0.1` stay allowed for the healthcheck. Empty accepts any host. |
 
 At least one source (URL plus key or token) must be configured, otherwise the app refuses to start.
 
