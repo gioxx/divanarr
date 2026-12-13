@@ -85,7 +85,7 @@
           </p>
           {%- if name in library_names %}
           <p class="mt-0.5 text-sm text-muted">
-            {%- if name in library %}{{ t('settings.sources.library', count=library[name]) }}{% else %}{{ t('settings.sources.library_none') }}{% endif -%}
+            {%- if name in library %}{{ t('settings.sources.library', count=fnum(library[name])) }}{% else %}{{ t('settings.sources.library_none') }}{% endif -%}
           </p>
           {%- endif %}
           {%- if not run.ok and run.error %}

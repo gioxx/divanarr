@@ -43,6 +43,12 @@ def relative_time(lang: str, when: datetime | None, now: datetime | None = None)
     return t(lang, "time.days_ago", n=hours // 24)
 
 
+def format_number(lang: str, value: int) -> str:
+    """Thousands grouped per language: "2,340" (en) or "2.340" (it)."""
+    grouped = f"{value:,}"
+    return grouped.replace(",", ".") if lang == "it" else grouped
+
+
 def format_date(lang: str, when: datetime | None) -> str:
     """"12 dic 2026" (it) or "Dec 12, 2026" (en), in the UTC date; "—" when unknown."""
     if when is None:

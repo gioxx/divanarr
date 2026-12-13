@@ -630,8 +630,13 @@ def test_settings_shows_inventory_counts(seeded: TestClient) -> None:
     state.repo.record_run("jellyfin", NOW, NOW, True, 1, None)
     state.repo.record_run("plex", NOW, NOW, True, 1, None)
     state.repo.replace_library(
-        "jellyfin", [LibraryItem("movie", ExternalIds(tmdb=n)) for n in range(3)], NOW
+        "jellyfin", [LibraryItem("movie", ExternalIds(tmdb=n)) for n in range(1, 2341)], NOW
     )
     body = seeded.get("/settings").text
-    assert "3 titles in library" in body
+    assert "2,340 items in library" in body
     assert "Library not read yet" in body
+    assert "Titles no longer on your media servers. Trakt still receives every view." in body
+    seeded.cookies.set("lang", "it")
+    body = seeded.get("/settings").text
+    assert "2.340 elementi in libreria" in body
+    assert "Titoli non più presenti sui tuoi server. Trakt riceve comunque ogni visione." in body

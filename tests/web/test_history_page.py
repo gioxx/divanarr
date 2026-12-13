@@ -145,6 +145,13 @@ def test_dates_localized(seeded: TestClient) -> None:
     assert "Stagione 2" in seeded.get(f"/history/{alice}/show/{_show_id(seeded, alice)}").text
 
 
+def test_format_number_helper() -> None:
+    assert i18n.format_number("en", 2340) == "2,340"
+    assert i18n.format_number("it", 2340) == "2.340"
+    assert i18n.format_number("it", 1234567) == "1.234.567"
+    assert i18n.format_number("en", 7) == "7"
+
+
 def test_format_date_helper() -> None:
     assert i18n.format_date("it", datetime(2026, 12, 12, 23, 59, tzinfo=UTC)) == "12 dic 2026"
     assert i18n.format_date("en", datetime(2026, 3, 1, tzinfo=UTC)) == "Mar 1, 2026"

@@ -81,6 +81,7 @@ def render(
     context = {
         "t": partial(i18n.t, current_lang),
         "fdate": partial(i18n.format_date, current_lang),
+        "fnum": partial(i18n.format_number, current_lang),
         "ago": partial(i18n.relative_time, current_lang),
         "lang": current_lang,
         "theme": current_theme,
