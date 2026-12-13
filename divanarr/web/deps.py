@@ -108,6 +108,7 @@ def render(
         "last_refresh": state.repo.last_success_at(),
         "refreshing": state.refresher.running,
         "source_errors": source_errors(request),
+        "links": state.links.list(),
     }
     context.update(ctx)
     return templates.TemplateResponse(request, template, context, status_code=status_code)

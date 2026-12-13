@@ -318,6 +318,7 @@
   "settings.prefs.hide_missing_hint": "Titles no longer on your media servers. Trakt still receives every view.",
   "settings.sources.library": "{count} items in library",
   "settings.sources.library_none": "Library not read yet",
+  "nav.links": "Links",
   "a11y.new_tab": "(opens in a new tab)",
   "settings.links.title": "Links",
   "settings.links.hint": "Shortcuts to your other services, shown in the sidebar. They open in a new tab.",
@@ -337,5 +338,5 @@
   "settings.links.delete_confirm": "Delete the link “{name}”?",
   "settings.links.error.name": "The name must be 1 to 40 characters.",
   "settings.links.error.url": "Enter a full address that starts with http:// or https://.",
-  "settings.links.error.limit": "You can keep up to 30 links. Delete one to add another."
+  "settings.links.error.limit": "You can keep up to {max} links. Delete one to add another."
 }

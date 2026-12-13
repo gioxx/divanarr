@@ -229,6 +229,8 @@ def test_no_external_asset_urls(client: TestClient) -> None:
     html = client.get("/_shell").text
     # Plain navigation links to the project on GitHub are allowed; assets are not.
     html = re.sub(r'<a href="https://github\.com/gioxx[^"]*"', "<a", html)
+    # The user's own quick links (sidebar group and header menu) are navigation, not assets.
+    html = re.sub(r'<a href="https?://[^"]*"( target="_blank" rel="noopener noreferrer" class="[^"]*\buser-link\b)', r"<a\1", html)
     pattern = r"fonts\.googleapis|gstatic|(?:src|href)=[\"']https?://|url\([\"']?(?:https?:)?//"
     assert not re.search(pattern, html)
     assert not re.search(pattern, css)
@@ -343,3 +345,93 @@ def test_switches_are_square_cornered_like_the_buttons() -> None:
     css = (Path(__file__).parents[2] / "divanarr/web/static/css/input.css").read_text()
     switch_css = css[css.index("  .switch {"):css.index("  .user-code {")]
     assert "rounded-full" not in switch_css
+
+
+# Quick links: sidebar group (md+) and header menu (below md).
+
+_SONARR = ("Sonarr", "http://sonarr.example.local:8989/", "sonarr")
+_RADARR = ("Radarr", "https://radarr.example.local/app?x=1", "radarr")
+
+
+def _side_nav(body: str) -> str:
+    return re.search(r"<nav[^>]*md:flex[^>]*>.*?</nav>", body, re.S).group(0)
+
+
+def _header(body: str) -> str:
+    return body[body.index("<header") : body.index("</header>")]
+
+
+def test_sidebar_links_group_after_nav(client: TestClient) -> None:
+    client.cookies.set("lang", "en")
+    links = client.app.state.links
+    links.add(*_SONARR)
+    links.add(*_RADARR)
+    nav = _side_nav(client.get("/_shell").text)
+    heading = re.search(r"<h2[^>]*>\s*Links\s*</h2>", nav)
+    assert heading
+    assert nav.rindex('href="/settings"') < heading.start() < nav.index("sidebar-about")
+    group = nav[heading.start() : nav.index("sidebar-about")]
+    anchors = re.findall(r"<a [^>]*target=\"_blank\"[^>]*>.*?</a>", group, re.S)
+    assert len(anchors) == 2
+    assert "Sonarr" in anchors[0] and "Radarr" in anchors[1]
+    assert f'href="{_SONARR[1]}"' in anchors[0]
+    for anchor in anchors:
+        assert 'rel="noopener noreferrer"' in anchor
+        assert re.search(r'class="sr-only">\s*\(opens in a new tab\)</span>', anchor)
+    assert 'src="/static/img/apps/sonarr.svg"' in anchors[0]
+
+
+def test_sidebar_link_generic_icon_is_inline(client: TestClient) -> None:
+    client.app.state.links.add("Router", "http://router.example.local/", "link")
+    nav = _side_nav(client.get("/_shell").text)
+    group = nav[nav.index("Router") - 2000 : nav.index("sidebar-about")]
+    assert "/static/img/apps/link.svg" not in group
+    assert "<svg" in group
+
+
+def test_no_links_no_group_and_no_header_button(client: TestClient) -> None:
+    client.cookies.set("lang", "en")
+    body = client.get("/_shell").text
+    assert not re.search(r"<h2[^>]*>\s*Links\s*</h2>", _side_nav(body))
+    assert "header-links" not in body
+    assert "<details" not in _header(body)
+
+
+def test_header_menu_below_md(client: TestClient) -> None:
+    client.cookies.set("lang", "en")
+    links = client.app.state.links
+    links.add(*_SONARR)
+    links.add(*_RADARR)
+    header = _header(client.get("/_shell").text)
+    details = re.search(r'<details class="([^"]*)"[^>]*>(.*?)</details>', header, re.S)
+    assert details
+    assert "header-links" in details.group(1).split()
+    assert "md:hidden" in details.group(1).split()
+    summary = re.search(r"<summary[^>]*>", details.group(2)).group(0)
+    assert 'aria-label="Links"' in summary
+    assert "btn-icon" in summary
+    anchors = re.findall(r"<a [^>]*>.*?</a>", details.group(2), re.S)
+    assert [("Sonarr" in a, "Radarr" in a) for a in anchors] == [(True, False), (False, True)]
+    for anchor in anchors:
+        assert 'target="_blank"' in anchor and 'rel="noopener noreferrer"' in anchor
+        assert "(opens in a new tab)" in anchor
+    # Placed before the refresh button.
+    assert header.index("header-links") < header.index('hx-post="/refresh"')
+
+
+def test_link_hrefs_are_only_http(client: TestClient) -> None:
+    client.app.state.links.add(*_SONARR)
+    body = client.get("/_shell").text
+    hrefs = re.findall(r'<a href="([^"]*)"[^>]*target="_blank"', body)
+    hrefs += re.findall(r'<a [^>]*target="_blank"[^>]*href="([^"]*)"', body)
+    user_hrefs = [h for h in hrefs if "example.local" in h]
+    assert len(user_hrefs) == 2  # sidebar and header menu
+    for href in hrefs:
+        assert href.startswith(("http://", "https://")), href
+
+
+def test_user_links_do_not_count_as_external_assets(client: TestClient) -> None:
+    client.app.state.links.add(*_SONARR)
+    html = client.get("/_shell").text
+    assert re.search(r'href="http://sonarr\.example\.local', html)
+    test_no_external_asset_urls(client)

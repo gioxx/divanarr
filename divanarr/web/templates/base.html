@@ -20,6 +20,18 @@
   </button>
 </form>
 {%- endmacro -%}
+{#- The user's quick links (sidebar group and header menu). `links` comes from render():
+    every href passed LinksService's http(s) check and every icon is a bundled key. -#}
+{%- macro user_link(link, cls) -%}
+<a href="{{ link.url }}" target="_blank" rel="noopener noreferrer" class="{{ cls }} user-link">
+  {%- if link.icon == "link" -%}
+  {{ icon("link", "h-5 w-5 shrink-0") }}
+  {%- else -%}
+  <img src="/static/img/apps/{{ link.icon }}.svg" alt="" width="20" height="20" class="h-5 w-5 shrink-0">
+  {%- endif -%}
+  <span class="min-w-0 truncate">{{ link.name }}</span><span class="sr-only"> {{ t('a11y.new_tab') }}</span>
+</a>
+{%- endmacro -%}
 <!DOCTYPE html>
 <html lang="{{ lang }}" data-theme="{{ theme }}">
 <head>
@@ -61,6 +73,18 @@
         <span class="truncate font-sans text-lg font-semibold tracking-tight">divanarr<span aria-hidden="true" class="text-accent">_</span></span>
       </a>
       {% include "_status_chip.html" %}
+      {%- if links %}
+      <details class="header-links md:hidden">
+        <summary class="btn-icon header-links-summary" aria-label="{{ t('nav.links') }}" title="{{ t('nav.links') }}">{{ icon("grid") }}</summary>
+        <div class="header-links-panel">
+          <ul>
+            {%- for link in links %}
+            <li>{{ user_link(link, "header-link") }}</li>
+            {%- endfor %}
+          </ul>
+        </div>
+      </details>
+      {%- endif %}
       <button type="button" class="btn-icon" hx-post="/refresh" hx-target="#status-chip" hx-swap="outerHTML"
               aria-label="{{ t('refresh.button') }}" title="{{ t('refresh.button') }}">
         {{ icon("refresh") }}
@@ -76,7 +100,18 @@
       {{ icon(key) }}<span>{{ t(label) }}</span>
     </a>
     {%- endfor %}
-    <div class="mt-auto flex flex-col items-start gap-2 px-3 pb-2 text-accent">
+    {%- if links %}
+    {#- Takes the free space and scrolls, so the footer below always stays on screen. #}
+    <div class="side-links">
+      <h2 id="side-links-title" class="side-heading">{{ t('nav.links') }}</h2>
+      <ul class="side-links-list" aria-labelledby="side-links-title">
+        {%- for link in links %}
+        <li>{{ user_link(link, "side-item") }}</li>
+        {%- endfor %}
+      </ul>
+    </div>
+    {%- endif %}
+    <div class="mt-auto flex shrink-0 flex-col items-start gap-2 px-3 pb-2 text-accent">
       {{ illustration("popcorn", "h-14 w-14") }}
       <p class="font-mono text-xs text-muted">{{ t('nav.footer') }}</p>
       <div class="sidebar-about">

@@ -207,7 +207,7 @@
   }
 
   .side-item {
-    @apply flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium text-muted transition-colors hover:bg-surface-2 hover:text-text;
+    @apply flex min-h-11 shrink-0 items-center gap-3 rounded-md px-3 text-sm font-medium text-muted transition-colors hover:bg-surface-2 hover:text-text;
   }
   .side-item[aria-current="page"] {
     @apply bg-surface font-semibold text-text;
@@ -215,6 +215,43 @@
   }
   .side-item[aria-current="page"] svg {
     @apply text-accent;
+  }
+  /* Quick links in the sidebar: a divider, a small heading, then a list that takes the free
+     space and scrolls on its own, so the footer is never pushed off screen. */
+  .side-links {
+    @apply -mx-3 mt-2 flex min-h-0 shrink flex-col border-t border-border px-3 pt-3;
+  }
+  .side-heading {
+    @apply px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted;
+  }
+  .side-links-list {
+    @apply -mx-3 flex min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain px-3;
+  }
+  /* Header menu below md: the same links in a panel under the grid button. */
+  .header-links-summary {
+    @apply cursor-pointer list-none;
+  }
+  .header-links-summary::-webkit-details-marker {
+    display: none;
+  }
+  .header-links[open] > .header-links-summary {
+    @apply bg-surface-2 text-text;
+  }
+  .header-links:not([open]) > .header-links-panel {
+    display: none;
+  }
+  /* Positioned against the sticky header, right-aligned with its padding, so it never
+     overflows a 360px screen. */
+  .header-links-panel {
+    @apply absolute right-3 top-full z-40 mt-1 max-h-[70vh] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-md border border-border bg-surface p-1 shadow-lg sm:right-4;
+  }
+  /* The header and the bottom nav share z-30; lift the header while its menu is open so
+     the panel stays above the bottom nav. */
+  header:has(.header-links[open]) {
+    @apply z-40;
+  }
+  .header-link {
+    @apply flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium text-text transition-colors hover:bg-surface-2;
   }
 
   .bottom-item {

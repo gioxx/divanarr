@@ -269,8 +269,20 @@ def test_action_controls_have_stable_ids_and_focus_fallbacks(web: TestClient) ->
 def test_limit_comes_from_max_links(web: TestClient, monkeypatch) -> None:
     from divanarr.web import routes_settings
 
-    monkeypatch.setattr(routes_settings, "MAX_LINKS", 1)
+    monkeypatch.setattr(routes_settings, "MAX_LINKS", 2)
     web.app.state.links.add(**SONARR)
+    web.app.state.links.add(**{**SONARR, "name": "B"})
     body = web.get("/settings").text
     assert 'id="link-new-name"' not in body
-    assert "You can keep up to 30 links" in body
+    assert "You can keep up to 2 links" in body
+
+
+def test_refused_31st_link_names_the_limit(web: TestClient) -> None:
+    from divanarr.links import MAX_LINKS
+
+    for n in range(MAX_LINKS):
+        web.app.state.links.add(**{**SONARR, "name": f"L{n}"})
+    response = web.post("/settings/links", data={**SONARR, "name": "extra"}, headers=HX)
+    assert response.status_code == 400
+    assert f"You can keep up to {MAX_LINKS} links" in response.text
+    assert "{max}" not in response.text

@@ -263,7 +263,7 @@ def _links_done(request: Request) -> Response:
 
 
 def _links_refused(request: Request, exc: LinkError, form: dict) -> HTMLResponse:
-    message = i18n.t(lang(request), exc.key)
+    message = i18n.t(lang(request), exc.key, max=MAX_LINKS)
     ctx = _links_context(request, message, form)
     if is_htmx(request):
         return render(request, "partials/links_card.html", status_code=400, **ctx)

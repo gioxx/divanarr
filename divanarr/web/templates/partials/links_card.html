@@ -118,6 +118,6 @@
     </div>
   </form>
   {%- else %}
-  <p class="mt-4 border-t border-border pt-4 text-sm text-muted">{{ t('settings.links.error.limit') }}</p>
+  <p class="mt-4 border-t border-border pt-4 text-sm text-muted">{{ t('settings.links.error.limit', max=max_links) }}</p>
   {%- endif %}
 </section>

@@ -88,21 +88,22 @@
   });
 })();
 
-// Cell popovers (runs table): they work as plain <details>; this only closes an open one
-// on a click outside it or on Escape, and keeps one open at a time.
+// Popovers (runs table cells, the header links menu): they work as plain <details>; this
+// only closes an open one on a click outside it or on Escape, and keeps one open at a time.
 (function () {
   "use strict";
+  var POPOVERS = "details.cell-popover, details.header-links";
   function closeAll(except) {
-    document.querySelectorAll("details.cell-popover[open]").forEach(function (popover) {
+    document.querySelectorAll("details.cell-popover[open], details.header-links[open]").forEach(function (popover) {
       if (popover !== except) popover.open = false;
     });
   }
   document.addEventListener("click", function (event) {
-    closeAll(event.target.closest("details.cell-popover"));
+    closeAll(event.target.closest(POPOVERS));
   });
   document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape") return;
-    var open = event.target.closest && event.target.closest("details.cell-popover[open]");
+    var open = event.target.closest && event.target.closest("details.cell-popover[open], details.header-links[open]");
     closeAll(null);
     if (open) open.querySelector("summary").focus();
   });
@@ -173,6 +174,20 @@
       details.open = false;
       toggle.focus();
     }
+  });
+
+  // Opening an edit toggle (click, Enter or Space) moves focus to its form's first field.
+  // Only user activation counts: a server-rendered open toggle keeps the focus app.js restores.
+  document.addEventListener("click", function (event) {
+    var summary = event.target.closest && event.target.closest("summary.link-edit-toggle");
+    if (!summary) return;
+    var details = summary.closest("details");
+    window.setTimeout(function () {
+      if (!details.open) return;
+      var form = document.getElementById(summary.getAttribute("aria-controls"));
+      var field = form && form.querySelector("input:not([type=hidden]), select, textarea");
+      if (field) field.focus();
+    }, 0);
   });
 
   var pending = null;
