@@ -222,3 +222,15 @@ def test_no_external_asset_urls(client: TestClient) -> None:
     assert not re.search(pattern, html)
     assert not re.search(pattern, css)
     assert "http://" not in css and "https://" not in css
+
+
+def test_status_chip_label_is_in_dom_and_sr_only(client: TestClient) -> None:
+    client.cookies.set("lang", "en")
+    body = client.get("/_shell").text
+    chip = re.search(r'<span id="status-chip".*?</span>\s*</span>|<span id="status-chip".*', body, re.S).group(0)
+    assert re.search(r'class="sr-only[^"]*"[^>]*>.*never', chip, re.S)
+
+
+def test_home_link_has_app_title_aria_label(client: TestClient) -> None:
+    body = client.get("/_shell").text
+    assert re.search(r'<a href="/all"[^>]*aria-label="Divanarr"', body)
