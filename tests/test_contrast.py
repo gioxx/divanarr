@@ -26,6 +26,7 @@ PAIRS = [
     ("text", "badge-jellyfin"),
     ("text", "badge-plex"),
     ("text", "badge-tracearr"),
+    ("logo", "bg"),
 ]
 
 
@@ -79,5 +80,5 @@ def test_system_theme_fallback_matches_explicit_themes() -> None:
     css = TOKENS.read_text()
     for theme in ("light", "dark"):
         explicit = _theme_tokens(css, theme)
-        assert len(explicit) == 16
+        assert len(explicit) == 17
         assert _system_tokens(css, theme) == explicit
