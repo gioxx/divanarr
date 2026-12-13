@@ -686,3 +686,41 @@ def test_maintenance_actions_sit_beside_their_text(client: TestClient) -> None:
     assert "settings.maint" not in posters  # strings rendered, not keys
     backup = body[body.index('class="maint-row mt-5'):]
     assert backup.index('href="/settings/backup"') < backup.index("</section>")
+
+
+def test_restore_hides_url_errors_in_a_current_schema_backup(seeded: TestClient, tmp_path: Path) -> None:
+    from divanarr import db as db_module
+
+    path = tmp_path / "crafted.db"
+    conn = sqlite3.connect(path)
+    db_module.migrate(conn)
+    conn.execute(
+        "INSERT INTO refresh_runs (source, started_at, finished_at, ok, error, facts) "
+        "VALUES ('plex', '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00', 0, "
+        "'failed for http://192.0.2.5:32400/library', 0)"
+    )
+    conn.commit()
+    conn.execute("PRAGMA journal_mode = DELETE")
+    conn.close()
+    assert _restore(seeded, _zip_with({"divanarr.db": path.read_bytes()})).status_code == 303
+    row = seeded.app.state.conn.execute(
+        "SELECT error FROM refresh_runs WHERE source = 'plex'"
+    ).fetchone()
+    assert row[0] == "code:hidden"
+    assert "192.0.2.5" not in seeded.get("/settings").text
+
+
+def test_source_errors_render_as_friendly_text(seeded: TestClient) -> None:
+    repo = seeded.app.state.repo
+    from datetime import UTC, datetime
+
+    when = datetime(2026, 12, 13, tzinfo=UTC)
+    repo.record_run("plex", when, when, False, "code:unreachable", 0)
+    repo.record_run("jellyfin", when, when, False, "code:http:401", 0)
+    seeded.cookies.set("lang", "en")
+    page = seeded.get("/settings").text
+    assert "unreachable" in page and "HTTP 401 response" in page
+    assert "code:unreachable" not in page and "code:http" not in page
+    seeded.cookies.set("lang", "it")
+    page = seeded.get("/").text
+    assert "non raggiungibile" in page and "risposta HTTP 401" in page

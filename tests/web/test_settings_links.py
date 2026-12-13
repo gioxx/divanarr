@@ -160,7 +160,7 @@ def test_v4_backup_restores_into_v5(web: TestClient, tmp_path: Path) -> None:
     conn.close()
     assert _restore(web, _zip(v4)).status_code == 303
     state = web.app.state
-    assert state.conn.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert state.conn.execute("PRAGMA user_version").fetchone()[0] == db_module.SCHEMA_VERSION
     assert _links(web) == []
     # The service follows the reconnected database.
     web.post("/settings/links", data=SONARR)

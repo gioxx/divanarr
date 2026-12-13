@@ -100,7 +100,7 @@
           <p class="font-semibold">{{ t('errors.title') }}</p>
           <ul class="mt-1 space-y-0.5 text-sm text-muted">
             {%- for name, error in source_errors %}
-            <li class="break-words"><span class="font-medium text-text">{{ name }}</span>: {{ error }}</li>
+            <li class="break-words"><span class="font-medium text-text">{{ name }}</span>: {{ run_error(error) }}</li>
             {%- endfor %}
           </ul>
         </div>

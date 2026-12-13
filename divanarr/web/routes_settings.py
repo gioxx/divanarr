@@ -26,6 +26,7 @@ from divanarr.catalog import build_catalog
 from divanarr.db import SCHEMA_VERSION, Repo, connect, migrate
 from divanarr.links import ICON_LABELS, ICONS, MAX_LINKS, LinkError, LinksService
 from divanarr.people import MAX_NAME_LENGTH, PeopleService
+from divanarr.run_errors import HIDE_URL_ERRORS_SQL
 from divanarr.trakt.importer import ImportSummary, TraktImportError, import_old_backup
 from divanarr.trakt.sync import source_data
 from divanarr.trakt.titles import list_titles
@@ -518,12 +519,17 @@ def _validate_database(path: Path) -> None:
 
 
 def _forget_tokens(path: Path) -> None:
-    """An older backup may still carry tokens: they are never reused after a restore."""
+    """An older backup may still carry tokens: they are never reused after a restore.
+
+    Source errors holding a URL are withheld too, as the migration does for older files.
+    """
     try:
         conn = sqlite3.connect(path)
         try:
             conn.execute("PRAGMA trusted_schema = OFF")
             _strip_trakt_tokens(conn)
+            with conn:
+                conn.execute(HIDE_URL_ERRORS_SQL)  # a crafted current-schema backup
             conn.execute("PRAGMA journal_mode = DELETE")
         finally:
             conn.close()

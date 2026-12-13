@@ -288,4 +288,4 @@ def test_migration_4_adds_account_defaults_to_existing_rows(tmp_path: Path):
 def test_migration_5_adds_links_table(conn):
     columns = {r[1] for r in conn.execute("PRAGMA table_info(links)")}
     assert columns == {"id", "name", "url", "icon", "position"}
-    assert db_module.SCHEMA_VERSION == 5
+    assert db_module.SCHEMA_VERSION >= 5

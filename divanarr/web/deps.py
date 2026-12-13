@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from divanarr import __version__, i18n
+from divanarr import __version__, i18n, run_errors
 from divanarr.catalog import build_catalog
 
 Lang = Literal["it", "en"]
@@ -99,6 +99,7 @@ def render(
         "fdate": partial(i18n.format_date, current_lang),
         "fnum": partial(i18n.format_number, current_lang),
         "ago": partial(i18n.relative_time, current_lang),
+        "run_error": partial(run_errors.describe, current_lang),
         "lang": current_lang,
         "theme": current_theme,
         "next_theme": next_theme(current_theme),

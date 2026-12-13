@@ -455,9 +455,11 @@ def _transport_error(cls):
 @pytest.mark.parametrize(
     "make, expected",
     [
-        (lambda: _status_error(502), "HTTP 502"),
-        (lambda: _transport_error(__import__("httpx").ConnectError), "ConnectError"),
-        (lambda: _transport_error(__import__("httpx").ReadTimeout), "timeout"),
+        (lambda: _status_error(502), "code:http:502"),
+        (lambda: _transport_error(__import__("httpx").ConnectError), "code:unreachable"),
+        (lambda: _transport_error(__import__("httpx").ReadTimeout), "code:timeout"),
+        (lambda: _transport_error(__import__("httpx").ConnectTimeout), "code:timeout"),
+        (lambda: _transport_error(__import__("httpx").RemoteProtocolError), "code:network"),
         (lambda: RuntimeError(f"failed at {UPSTREAM} badly"), "failed at <url> badly"),
     ],
 )

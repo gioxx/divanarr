@@ -3,39 +3,21 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import re
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-
-import httpx
 
 from divanarr.db import Repo
 from divanarr.keys import TitleIndex
 from divanarr.library import LibraryItem
 from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
 from divanarr.people import PeopleService
+from divanarr.run_errors import safe_error
 from divanarr.sources import Source
 
 logger = logging.getLogger("divanarr.refresh")
 
 ERROR_MAX_LENGTH = 500
-_URL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s'\"]+")
-
-
-def safe_error(exc: BaseException) -> str:
-    """The error text stored for the pages: never an upstream URL (it maps the LAN).
-
-    HTTP errors become their status code or transport failure; the full message,
-    which carries the URL but no keys (they travel in headers), stays in the log.
-    """
-    if isinstance(exc, httpx.HTTPStatusError):
-        return f"HTTP {exc.response.status_code}"
-    if isinstance(exc, httpx.TimeoutException):
-        return "timeout"
-    if isinstance(exc, httpx.HTTPError):
-        return type(exc).__name__
-    return _URL_RE.sub("<url>", str(exc))[:ERROR_MAX_LENGTH]
 FALLBACK_RUN_NAME = "tracearr-seasons"
 PLAYS_RUN_NAME = "tracearr-plays"
 PLAYS_OVERLAP = timedelta(days=2)
