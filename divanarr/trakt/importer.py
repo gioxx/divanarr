@@ -52,6 +52,10 @@ PROVIDERS = ("tmdb", "imdb", "tvdb")
 JELLYFIN_ITEM_RE = re.compile(r"[0-9a-f]{32}")
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 NO_BASELINE = datetime.min.replace(tzinfo=UTC)
+# Bounds on reading the old app's database, which is untrusted input.
+MAX_ROWS = 500_000  # per table; more is refused, never silently cut
+PROGRESS_INTERVAL = 1000  # SQLite VM steps between progress checks
+QUERY_BUDGET_STEPS = 200_000  # checks allowed in all (about 200M VM steps)
 
 
 # An i18n key under trakt.import.warning, with its format params.
@@ -154,12 +158,29 @@ def _read_db(raw: bytes) -> tuple[dict[str, tuple[bool, float]], list[tuple[str,
         try:
             conn = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)
             conn.execute("PRAGMA trusted_schema = OFF")
+            steps = 0
+
+            def over_budget() -> int:
+                nonlocal steps
+                steps += 1
+                return 1 if steps > QUERY_BUDGET_STEPS else 0  # non-zero aborts the query
+
+            conn.set_progress_handler(over_budget, PROGRESS_INTERVAL)
+            # As for a restore: plain tables only, so no view can stand in for one.
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type IN ('view', 'trigger')"
+            ).fetchone():
+                raise TraktImportError("trakt.import.error.sqlite")
             settings_rows = conn.execute(
-                "SELECT username, enabled, last_synced FROM account_settings"
+                "SELECT username, enabled, last_synced FROM account_settings LIMIT ?",
+                (MAX_ROWS + 1,),
             ).fetchall()
             item_rows = conn.execute(
-                "SELECT username, item_key, enabled FROM account_items"
+                "SELECT username, item_key, enabled FROM account_items LIMIT ?",
+                (MAX_ROWS + 1,),
             ).fetchall()
+            if len(settings_rows) > MAX_ROWS or len(item_rows) > MAX_ROWS:
+                raise TraktImportError("trakt.import.error.sqlite")
         except sqlite3.Error:
             raise TraktImportError("trakt.import.error.sqlite") from None
         finally:
@@ -327,7 +348,8 @@ async def import_old_backup(
     if repo.last_success_at() is None:
         # Without a refresh there are no facts, and nothing could be seeded.
         raise TraktImportError("trakt.import.error.no_refresh")
-    old = _parse(zip_bytes)
+    # Unzipping, JSON and SQLite reads are blocking: keep them off the event loop.
+    old = await asyncio.to_thread(_parse, zip_bytes)
     warnings = list(old.warnings)
     jellyfin_keys = sorted(
         {key.lower() for _, key, _ in old.rules if JELLYFIN_ITEM_RE.fullmatch(key.lower())}
@@ -356,7 +378,11 @@ async def import_old_backup(
                 # An account already here keeps its enabled flag, and its tokens when
                 # they outlive the backup's (they were refreshed since).
                 tokens = acc.tokens
-                if before is not None and before.tokens.expires_at > acc.tokens.expires_at:
+                if (
+                    before is not None
+                    and not before.needs_reconnect  # empty tokens never win
+                    and before.tokens.expires_at > acc.tokens.expires_at
+                ):
                     tokens = before.tokens
                 account_id = store.add_account(acc.username, tokens, acc.last_synced or now)
                 if before is None:

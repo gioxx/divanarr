@@ -579,3 +579,102 @@ async def test_planning_runs_off_the_event_loop(tmp_path, repo, store, people, m
 
     assert summary.seeded["trakt-alice"] == 1
     assert threads and threading.main_thread().name not in threads
+
+
+def _zip_with_db(db: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "trakt_accounts.json",
+            json.dumps({"accounts": [{"username": "trakt-alice", "access_token": "a"}]}),
+        )
+        archive.writestr("trakt_sync.db", db)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "CREATE VIEW sneaky AS SELECT * FROM account_items",
+        "CREATE TRIGGER sneaky AFTER INSERT ON account_items BEGIN SELECT 1; END",
+    ],
+)
+async def test_db_with_view_or_trigger_is_refused(tmp_path, repo, store, people, extra):
+    path = tmp_path / "crafted.db"
+    old_db(path, [("trakt-alice", 1, LAST.timestamp())], [("trakt-alice", "tmdb:603", 1)])
+    conn = sqlite3.connect(path)
+    conn.execute(extra)
+    conn.commit()
+    conn.close()
+    with pytest.raises(TraktImportError) as caught:
+        await run(_zip_with_db(path.read_bytes()), store, repo, people)
+    assert str(caught.value) == "trakt.import.error.sqlite"
+    assert store.list_accounts() == []
+
+
+async def test_view_standing_in_for_a_table_is_refused(tmp_path, repo, store, people):
+    path = tmp_path / "crafted.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE account_settings (username TEXT, enabled INTEGER, last_synced REAL)")
+    # A view that would make every read expensive.
+    conn.execute(
+        "CREATE VIEW account_items AS WITH RECURSIVE n(i) AS "
+        "(SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT 'u' AS username, "
+        "'tmdb:' || i AS item_key, 1 AS enabled FROM n"
+    )
+    conn.commit()
+    conn.close()
+    with pytest.raises(TraktImportError):
+        await run(_zip_with_db(path.read_bytes()), store, repo, people)
+    assert store.list_accounts() == []
+
+
+async def test_reads_over_the_work_budget_are_aborted(tmp_path, repo, store, people, monkeypatch):
+    from divanarr.trakt import importer
+
+    monkeypatch.setattr(importer, "QUERY_BUDGET_STEPS", 1)
+    items = [("trakt-alice", f"tmdb:{i}", 1) for i in range(5000)]
+    with pytest.raises(TraktImportError) as caught:
+        await run(old_zip(tmp_path, items=items), store, repo, people)
+    assert str(caught.value) == "trakt.import.error.sqlite"
+    assert store.list_accounts() == []
+
+
+async def test_too_many_rows_are_refused(tmp_path, repo, store, people, monkeypatch):
+    from divanarr.trakt import importer
+
+    monkeypatch.setattr(importer, "MAX_ROWS", 10)
+    items = [("trakt-alice", f"tmdb:{i}", 1) for i in range(11)]
+    with pytest.raises(TraktImportError):
+        await run(old_zip(tmp_path, items=items), store, repo, people)
+    assert store.list_accounts() == []
+
+
+async def test_parsing_runs_off_the_event_loop(tmp_path, repo, store, people, monkeypatch):
+    import threading
+
+    from divanarr.trakt import importer
+
+    seen: list[threading.Thread] = []
+    real = importer._parse
+
+    def spy(raw):
+        seen.append(threading.current_thread())
+        return real(raw)
+
+    monkeypatch.setattr(importer, "_parse", spy)
+    await run(old_zip(tmp_path), store, repo, people, jellyfin_items())
+    assert seen and seen[0] is not threading.main_thread()
+
+
+async def test_import_gives_tokens_to_an_account_waiting_for_reconnect(
+    tmp_path, repo, store, people
+):
+    acc = store.add_account(
+        "trakt-alice", Tokens("", "", EXPIRES + timedelta(days=365)), LAST
+    )
+    assert store.get_account(acc).needs_reconnect
+    await run(old_zip(tmp_path), store, repo, people, jellyfin_items())
+    account = store.get_account(acc)
+    assert not account.needs_reconnect
+    assert account.tokens.access_token == "access-alice"
