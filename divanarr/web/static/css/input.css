@@ -85,7 +85,7 @@
   .sidebar-about-repo {
     @apply -mx-1.5 flex min-h-6 items-center gap-2 rounded-md px-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-2;
   }
-  /* Data table: bordered box, mono numbers, one tbody per record so detail rows stay grouped. */
+  /* Data table: bordered box, mono numbers, one tbody per record. */
   .data-table-wrap {
     @apply overflow-x-auto rounded-md border border-border bg-surface;
   }
@@ -146,6 +146,9 @@
   .cell-popover[open] .cell-popover-caret {
     @apply rotate-180;
   }
+  /* From md the panel's right edge (or, with data-align="start", its static left edge) is
+     measured against .popover-host. That only lines up with the cell while the table does not
+     scroll sideways, which holds from md for the 5-column runs table. */
   .cell-popover-panel {
     @apply absolute inset-x-0 z-10 mt-3.5 max-h-72 overflow-y-auto overscroll-contain whitespace-normal rounded-md border border-border bg-surface p-3 text-left font-sans text-sm font-normal text-text shadow-lg md:left-auto md:mt-1 md:w-[22rem];
   }

@@ -411,3 +411,60 @@ def test_recent_watch_without_receivers_shows_no_tags(tclient: TestClient) -> No
     body = tclient.get("/trakt").text
     assert "data-trakt-account" not in body
     assert "trakt-tag" not in body
+
+
+def _fact(kind, title, ids, when, season=None, episode=None, show=None):
+    return WatchFact(
+        account_id="jf-alice", kind=kind, title=title, year=2001 if kind == "movie" else None,
+        ids=ids, season=season, episode=episode, watched_at=when, play_count=1,
+        runtime_minutes=None, rating=None, poster=None, show_title=show,
+    )
+
+
+def _seed_facts(client: TestClient, facts: list[WatchFact]) -> None:
+    state = client.app.state
+    state.repo.upsert_accounts(
+        [SourceAccount("jf-alice", "jellyfin", "alice", "jellyfin", True)], seen_at=NOW
+    )
+    state.repo.replace_facts("jf-alice", facts)
+    state.people.sync_new_accounts()
+
+
+def test_recent_watch_the_planner_never_plans_gets_no_tag(tclient: TestClient) -> None:
+    when = NOW - timedelta(hours=2)
+    _seed_facts(tclient, [
+        _fact("movie", "Nameless Reel", ExternalIds(), when),
+        _fact("episode", "Special", ExternalIds(tvdb=9), when, show="Odd Show"),
+        _fact("movie", "Heat", ExternalIds(tmdb=949), when),
+    ])
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW - timedelta(days=1))
+    store.set_default(acc, "show", True, [])
+    body = tclient.get("/trakt").text
+    tags = r'data-trakt-account="([^"]+)"'
+    assert re.findall(tags, _recent_item(body, "Nameless Reel")) == []  # no ids: never sent
+    assert re.findall(tags, _recent_item(body, "Odd Show")) == []  # no episode number
+    assert re.findall(tags, _recent_item(body, "Heat")) == ["carol"]
+
+
+def test_recent_episode_rule_is_tested_on_the_whole_show(tclient: TestClient) -> None:
+    when = NOW - timedelta(hours=2)
+    _seed_facts(tclient, [
+        _fact("episode", "One", ExternalIds(tmdb=77), when, season=1, episode=1, show="Linked"),
+        _fact("episode", "Two", ExternalIds(tmdb=77, tvdb=88), when - timedelta(hours=1),
+              season=1, episode=2, show="Linked"),
+    ])
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW - timedelta(days=1))
+    store.set_default(acc, "show", True, [])
+    store.set_rule(acc, "show", frozenset({"show|tvdb:88"}), False)
+    body = tclient.get("/trakt").text
+    assert "data-trakt-account" not in body  # S01E01 carries only tmdb, but the show is blocked
+
+
+def test_recent_watch_on_the_baseline_counts_as_sent(tclient: TestClient) -> None:
+    when = NOW - timedelta(hours=2)
+    _seed_facts(tclient, [_fact("movie", "Heat", ExternalIds(tmdb=949), when)])
+    tclient.app.state.trakt_store.add_account("carol", TOKENS, baseline_at=when)
+    body = tclient.get("/trakt").text
+    assert re.findall(r'data-trakt-account="([^"]+)"', _recent_item(body, "Heat")) == ["carol"]

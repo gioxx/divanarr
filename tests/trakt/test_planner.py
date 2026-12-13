@@ -735,3 +735,56 @@ def test_defaults_for_kind_accepts_only_known_kinds() -> None:
     for bad in ("", "series", "Movie", "bogus"):
         with pytest.raises(ValueError):
             d.for_kind(bad)
+
+
+def _agree(facts, plays, rules, acct=None):
+    """SendTargets says, per watch, exactly what a first auto plan sends."""
+    acct = acct or account()
+    plan = plan_account(acct, facts, plays, SOURCES, rules, [], WINDOW, NOW, "auto")
+    sent = {(c.kind, c.season, c.episode, c.title) for c in plan.send}
+    targets = planner.SendTargets(facts, plays, SOURCES)
+    out = []
+    for f in facts:
+        says = targets.receives(acct, rules, f.kind, f.ids, f.season, f.episode)
+        assert says == ((f.kind, f.season, f.episode, f.title) in sent), f
+        out.append(says)
+    return out
+
+
+def test_send_targets_match_the_plan_on_ids_numbers_and_dates() -> None:
+    after = BASELINE + timedelta(days=5)
+    facts = [
+        movie("jellyfin:alice", "Arrival", watched_at=after),
+        movie("jellyfin:alice", "No Ids", ids=ExternalIds(), watched_at=after),
+        movie("jellyfin:alice", "Old", ids=ExternalIds(tmdb=2), watched_at=BASELINE - timedelta(days=1)),
+        movie("jellyfin:alice", "On Baseline", ids=ExternalIds(tmdb=3), watched_at=BASELINE),
+        episode("jellyfin:alice", season=None, ep=None, watched_at=after),
+    ]
+    assert _agree(facts, [], {}) == [True, False, False, True, False]
+
+
+def test_send_targets_use_the_oldest_date_of_the_title() -> None:
+    facts = [
+        movie("jellyfin:alice", watched_at=BASELINE - timedelta(days=1)),
+        movie("plex:alice", watched_at=BASELINE + timedelta(days=1)),
+    ]
+    assert _agree(facts, [], {}) == [False, False]
+
+
+def test_send_targets_test_episode_rules_on_the_whole_show() -> None:
+    after = BASELINE + timedelta(days=5)
+    facts = [
+        episode("jellyfin:alice", ep=1, show_ids=ExternalIds(tmdb=77), watched_at=after),
+        episode("jellyfin:alice", ep=2, show_ids=ExternalIds(tmdb=77, tvdb=88), watched_at=after),
+    ]
+    acct = TraktAccount(**{**account().__dict__, "default_show_send": True})
+    assert _agree(facts, [], {}, acct) == [True, True]
+    assert _agree(facts, [], {("show", "show|tvdb:88"): False}, acct) == [False, False]
+
+
+def test_send_targets_skip_disabled_accounts() -> None:
+    facts = [movie("jellyfin:alice", watched_at=BASELINE + timedelta(days=1))]
+    acct = TraktAccount(**{**account().__dict__, "enabled": False})
+    assert not planner.SendTargets(facts, [], SOURCES).receives(
+        acct, {}, "movie", ExternalIds(tmdb=1), None, None
+    )

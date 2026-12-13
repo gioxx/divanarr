@@ -18,9 +18,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from divanarr import i18n
 from divanarr.db import parse_utc, utc_iso
-from divanarr.models import MediaKind
+from divanarr.models import ExternalIds, MediaKind
 from divanarr.trakt.client import TraktError, Tokens
-from divanarr.trakt.planner import TRACEARR_PREFIX, display_name, send_allowed
+from divanarr.trakt.planner import TRACEARR_PREFIX, SendTargets, display_name
 from divanarr.trakt.store import TraktAccount
 from divanarr.trakt.sync import backlog_key, decode_skipped, source_data
 from divanarr.trakt.titles import (
@@ -69,8 +69,10 @@ class _Recent:
     when: datetime | None
     poster: str | None
     sources: set[str]
-    kind: MediaKind = "movie"
-    tokens: set[str] = field(default_factory=set)
+    # (kind, ids, season, episode) of every watch merged into the row, as the planner sees it.
+    watches: list[tuple[MediaKind, ExternalIds, int | None, int | None]] = field(
+        default_factory=list
+    )
     sent_to: list[str] = field(default_factory=list)
 
 
@@ -146,11 +148,10 @@ def _recent_watches(request: Request) -> list[_Recent]:
         row = rows.get(key)
         if row is None:
             row = rows[key] = _Recent(
-                shown, year if kind == "movie" else None, season, episode, name, None, None, set(),
-                kind,
+                shown, year if kind == "movie" else None, season, episode, name, None, None, set()
             )
         row.sources.add(account_sources[account_id])
-        row.tokens.update(ids.tokens("movie" if kind == "movie" else "show"))
+        row.watches.append((kind, ids, season, episode))
         if when is not None and (row.when is None or when > row.when):
             row.when = when
         row.poster = row.poster or poster
@@ -165,27 +166,16 @@ def _recent_watches(request: Request) -> list[_Recent]:
     ordered = sorted(rows.values(), key=lambda r: r.when or _EPOCH, reverse=True)[:RECENT_LIMIT]
     accounts = [a for a in state.trakt_store.list_accounts() if a.enabled]
     rules = {a.id: state.trakt_store.rules(a.id) for a in accounts}
+    targets = SendTargets(facts, plays, account_sources)
     for row in ordered:
-        row.sent_to = _receivers(row, accounts, rules)
+        # The planner's own grouping, rule tokens and first-send date decide, so the tags
+        # say what the sync does. A merged row is tagged if any of its watches is sent.
+        row.sent_to = [
+            a.username
+            for a in accounts
+            if any(targets.receives(a, rules[a.id], *w) for w in row.watches)
+        ]
     return ordered
-
-
-def _receivers(
-    row: _Recent, accounts: list[TraktAccount], rules: dict[int, dict[tuple[str, str], bool]]
-) -> list[str]:
-    """The enabled accounts the sync sends this watch to, by the planner's own rule test.
-
-    A watch with no date, or dated before an account's baseline, is held, never sent.
-    """
-    if row.when is None:
-        return []
-    tokens = frozenset(row.tokens)
-    return [
-        a.username
-        for a in accounts
-        if row.when >= a.baseline_at
-        and send_allowed(row.kind, tokens, rules[a.id], a.defaults)
-    ]
 
 
 @router.get("", response_model=None)

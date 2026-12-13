@@ -317,6 +317,111 @@ def _grown_family(group: list[_Obs], grown: list[str]) -> str:
     return min(grown, key=rank)
 
 
+@dataclass
+class _Grouping:
+    """Observations grouped the way the planner decides on them: one group per movie or episode."""
+
+    indexes: dict[str, TitleIndex]
+    groups: dict[tuple[str, str], list[_Obs]] = field(default_factory=lambda: defaultdict(list))
+    group_title: dict[tuple[str, str], str] = field(default_factory=dict)
+    # Every token any episode of a show carries: a show rule applies to the whole show.
+    show_tokens: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+    # Titles no id resolves: skipped as "no_ids", never sent.
+    no_ids: dict[tuple, str] = field(default_factory=dict)
+
+    def key(
+        self, kind: MediaKind, ids: ExternalIds, season: int | None, episode: int | None
+    ) -> tuple[str, str] | None:
+        """The group a watch falls in, or None when the planner never plans it."""
+        ns = _namespace(kind)
+        tid = self.indexes[ns].title_id(ids, ns)
+        if tid is None:
+            return None
+        if kind == "movie":
+            return (kind, tid)
+        if season is None or episode is None:
+            return None
+        return (kind, episode_key(tid, season, episode))
+
+    def tokens(self, gkey: tuple[str, str]) -> frozenset[str]:
+        ns = _namespace(self.groups[gkey][0].kind)
+        return frozenset(t for o in self.groups[gkey] for t in o.ids.tokens(ns))
+
+    def rule_tokens(self, gkey: tuple[str, str]) -> frozenset[str]:
+        """The tokens a rule is looked up on: an episode answers to its whole show."""
+        if gkey[0] == "episode":
+            return frozenset(self.show_tokens[self.group_title[gkey]])
+        return self.tokens(gkey)
+
+
+def _group(observations: list[_Obs]) -> _Grouping:
+    grouping = _Grouping(indexes={"movie": TitleIndex(), "show": TitleIndex()})
+    for o in observations:
+        grouping.indexes[_namespace(o.kind)].add(o.ids, _namespace(o.kind))
+    for index in grouping.indexes.values():
+        index.freeze()
+    for o in observations:
+        ns = _namespace(o.kind)
+        tid = grouping.indexes[ns].title_id(o.ids, ns)
+        if tid is None:
+            if o.kind == "movie":
+                key: tuple = (o.kind, o.title, o.year)
+            else:
+                key = (o.kind, o.show_title or o.title, o.season, o.episode)
+            grouping.no_ids[key] = display_name(
+                o.kind, o.title, o.show_title, o.season, o.episode
+            )
+            continue
+        if o.kind == "movie":
+            grouping.groups[(o.kind, tid)].append(o)
+            grouping.group_title[(o.kind, tid)] = tid
+        else:
+            grouping.show_tokens[tid].update(o.ids.tokens(ns))
+            if o.season is not None and o.episode is not None:
+                gkey = (o.kind, episode_key(tid, o.season, o.episode))
+                grouping.groups[gkey].append(o)
+                grouping.group_title[gkey] = tid
+    return grouping
+
+
+class SendTargets:
+    """What a first send of each watch would be, by the planner's own grouping.
+
+    For the UI: which accounts a watch goes to, without running a whole plan.
+    """
+
+    def __init__(
+        self, facts: list[WatchFact], plays: list[Play], account_sources: dict[str, str]
+    ) -> None:
+        self._grouping = _group(_observations(facts, plays, account_sources))
+
+    def receives(
+        self,
+        account: TraktAccount,
+        rules: dict[tuple[str, str], bool],
+        kind: MediaKind,
+        ids: ExternalIds,
+        season: int | None,
+        episode: int | None,
+    ) -> bool:
+        """Whether a first send of the watch reaches the account.
+
+        False when the planner never plans it (no resolvable id, an episode without its
+        number), when its first-send date is missing or before the baseline (held), or when
+        the rule, else the account default, blocks it.
+        """
+        if not account.enabled:
+            return False
+        gkey = self._grouping.key(kind, ids, season, episode)
+        if gkey is None:
+            return False
+        group = self._grouping.groups[gkey]
+        when, _family = _first_send_date(group, _family_counts(group))
+        if when is None or when < account.baseline_at:
+            return False
+        return send_allowed(kind, self._grouping.rule_tokens(gkey), rules, account.defaults)
+
+
 def plan_account(
     account: TraktAccount,
     facts: list[WatchFact],
@@ -328,50 +433,19 @@ def plan_account(
     now: datetime,
     mode: Literal["auto", "backlog"],
 ) -> Plan:
-    observations = _observations(facts, plays, account_sources)
-
-    indexes = {"movie": TitleIndex(), "show": TitleIndex()}
-    for o in observations:
-        indexes[_namespace(o.kind)].add(o.ids, _namespace(o.kind))
-    for index in indexes.values():
-        index.freeze()
-
-    groups: dict[tuple[str, str], list[_Obs]] = defaultdict(list)
-    group_title: dict[tuple[str, str], str] = {}
-    # Every token any episode of a show carries: a show rule applies to the whole show.
-    show_tokens: dict[str, set[str]] = defaultdict(set)
-    no_ids: dict[tuple, str] = {}
-    for o in observations:
-        ns = _namespace(o.kind)
-        tid = indexes[ns].title_id(o.ids, ns)
-        if tid is None:
-            if o.kind == "movie":
-                key: tuple = (o.kind, o.title, o.year)
-            else:
-                key = (o.kind, o.show_title or o.title, o.season, o.episode)
-            no_ids[key] = display_name(o.kind, o.title, o.show_title, o.season, o.episode)
-            continue
-        if o.kind == "movie":
-            groups[(o.kind, tid)].append(o)
-            group_title[(o.kind, tid)] = tid
-        else:
-            show_tokens[tid].update(o.ids.tokens(ns))
-            if o.season is not None and o.episode is not None:
-                gkey = (o.kind, episode_key(tid, o.season, o.episode))
-                groups[gkey].append(o)
-                group_title[gkey] = tid
+    grouping = _group(_observations(facts, plays, account_sources))
+    groups, no_ids = grouping.groups, grouping.no_ids
 
     ledger = _ledger_index(sent)
     plan = Plan()
     for (kind, _key), group in sorted(groups.items()):
-        title_id = group_title[(kind, _key)]
         ns = _namespace(kind)
         head = min(group, key=lambda o: (o.is_play, o.account))
         title = head.title
         show_title = next((o.show_title for o in group if o.show_title), None)
         season, episode = head.season, head.episode
         name = display_name(head.kind, title, show_title, season, episode)
-        tokens = frozenset(t for o in group for t in o.ids.tokens(ns))
+        tokens = grouping.tokens((kind, _key))
         counts = _family_counts(group)
 
         def candidate(
@@ -390,8 +464,8 @@ def plan_account(
                 ledger_id=ledger_id,
             )
 
-        rule_tokens = frozenset(show_tokens[title_id]) if kind == "episode" else tokens
-        allowed = send_allowed(head.kind, rule_tokens, rules, account.defaults)
+        allowed = send_allowed(head.kind, grouping.rule_tokens((kind, _key)), rules,
+                               account.defaults)
         # A blocked title needs its ledger entry only for the silent count update.
         entry = (
             _match(ledger, head.kind, tokens, season, episode)
