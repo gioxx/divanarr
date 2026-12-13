@@ -30,12 +30,12 @@
       <form method="post" action="/trakt/connect" hx-post="/trakt/connect" hx-target="#device-flow" hx-swap="outerHTML" class="flex">
         <button type="submit" class="btn-primary">{{ icon("plus", "mr-2 h-4 w-4") }}{{ t('trakt.connect.button') }}</button>
       </form>
+      <a href="/trakt/titles" class="btn-secondary">{{ icon("settings", "mr-2 h-4 w-4") }}{{ t('trakt.titles.link') }}</a>
       {%- if accounts %}
       <form method="post" action="/trakt/sync" class="flex">
         <button type="submit" class="btn-secondary">{{ icon("refresh", "mr-2 h-4 w-4") }}{{ t('trakt.sync.all') }}</button>
       </form>
       {%- endif %}
-      <a href="/trakt/titles" class="btn-secondary">{{ icon("settings", "mr-2 h-4 w-4") }}{{ t('trakt.titles.link') }}</a>
     </div>
   </div>
   <div id="device-flow" aria-live="polite"></div>

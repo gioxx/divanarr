@@ -88,10 +88,6 @@
   .sidebar-about-link {
     @apply inline-flex min-h-6 items-center underline-offset-2 hover:text-text hover:underline;
   }
-  .version-pill {
-    @apply inline-flex h-5 items-center rounded border border-border bg-surface px-1.5 text-[10px] font-medium tabular-nums text-text;
-  }
-
   /* Data table: bordered box, mono numbers, one tbody per record so detail rows stay grouped. */
   .data-table-wrap {
     @apply overflow-x-auto rounded-md border border-border bg-surface;
@@ -129,6 +125,14 @@
   }
   .run-details[open] .disclosure-caret {
     @apply rotate-180;
+  }
+
+  /* Account card actions: three equal columns, icon over label on phones; one row of normal buttons from sm. */
+  .card-actions {
+    @apply mt-3 grid grid-cols-3 gap-2 sm:flex sm:flex-wrap;
+  }
+  .card-action {
+    @apply w-full flex-col gap-1 px-1 py-2 text-center text-xs leading-tight sm:w-auto sm:flex-row sm:gap-2 sm:px-5 sm:py-0 sm:text-sm;
   }
 
   .side-item {
