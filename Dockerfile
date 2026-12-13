@@ -1,5 +1,5 @@
 # The CSS is platform-independent: build it once on the native platform.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS css
+FROM --platform=$BUILDPLATFORM node:26-alpine AS css
 WORKDIR /build
 COPY package.json package-lock.json tailwind.config.js ./
 RUN npm ci
