@@ -355,10 +355,11 @@ def test_search_htmx_swaps_tabs_out_of_band(seeded: TestClient) -> None:
 
 def test_poster_meta_is_mono(seeded: TestClient) -> None:
     card = _matrix_card(seeded.get("/all").text)
-    meta = card.split("mono-meta", 1)[1]
-    assert "1999" in meta
-    assert 'class="text-rate' in card or " text-rate" in card
-    assert "8.2" in card.split("text-rate", 1)[1]
+    row = card.split("mono-meta", 1)[1]
+    assert "justify-between" in row.split(">", 1)[0] or "justify-between" in row
+    first_row = row.split("</div>", 1)[0]
+    assert "1999" in first_row and "text-rate" in first_row
+    assert first_row.index("1999") < first_row.index("text-rate") < first_row.index("8.2")
 
 
 def test_empty_watched_by_all_uses_sofa(seeded: TestClient) -> None:
@@ -369,3 +370,17 @@ def test_empty_watched_by_all_uses_sofa(seeded: TestClient) -> None:
     people.set_monitored([p.id for p in people.list() if p.name in ("alice", "bob")])
     nomatch = seeded.get("/all", params={"q": "zzz"}).text.split('id="results"', 1)[1]
     assert 'data-illustration="popcorn"' in nomatch
+
+
+def test_htmx_search_returns_partial_with_oob_tabs(seeded: TestClient) -> None:
+    partial = seeded.get("/all", params={"q": "matr"}, headers={"HX-Request": "true"}).text
+    assert "<html" not in partial
+    assert partial.count('id="all-tabs"') == 1 and 'hx-swap-oob="true"' in partial
+    assert "Matrix" in partial
+    import re
+
+    counts = re.findall(r'class="segment-count">(\d+)<', partial)
+    assert counts == ["1", "0"]
+    full = seeded.get("/all", params={"q": "matr"}).text
+    assert "<html" in full and full.count('id="all-tabs"') == 1
+    assert 'hx-swap-oob' not in full.split('id="all-tabs"', 1)[1].split(">", 1)[0]

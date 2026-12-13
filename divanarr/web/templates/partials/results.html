@@ -8,7 +8,7 @@
 {%- else %}
   {%- from "_illustrations.html" import illustration %}
   <div class="empty-state">
-    {%- if not monitored_count or missing_names %}{{ illustration("sofa", "h-16 w-16") }}{% elif q %}{{ illustration("popcorn", "h-16 w-16") }}{% else %}{{ illustration("sofa", "h-16 w-16") }}{% endif %}
+    {{ illustration("popcorn" if (q and monitored_count and not missing_names) else "sofa", "h-16 w-16") }}
     {%- if not monitored_count %}
     <p>{{ t('all.empty.no_people') }}</p>
     {%- elif missing_names %}

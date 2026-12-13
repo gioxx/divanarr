@@ -3,14 +3,19 @@
 <ul class="poster-grid">
   {%- for m in movies %}
   {%- call card(m.poster, m.title) %}
-  <p>{{ m.year or '' }}{% if m.year and m.runtime_minutes %} · {% endif %}{{ m.runtime_minutes | duration }}</p>
+  <div class="flex items-baseline justify-between gap-1">
+    <span>{{ m.year or '' }}</span>
+    {%- if m.rating is not none %}
+    <span class="flex items-center gap-0.5 text-rate">{{ icon("star", "h-3 w-3") }}<span class="sr-only">{{ t('all.rating') }}</span>{{ m.rating | rating }}</span>
+    {%- endif %}
+  </div>
+  {%- if m.runtime_minutes %}
+  <p>{{ m.runtime_minutes | duration }}</p>
+  {%- endif %}
   {%- set plays = m.plays.values() | list %}
   {%- if plays %}
   {%- set low, high = plays | min, plays | max %}
   <p>{{ t('all.plays_range', min=low, max=high) if low != high else t('all.plays_one' if low == 1 else 'all.plays_other', n=low) }}</p>
-  {%- endif %}
-  {%- if m.rating is not none %}
-  <p class="flex items-center gap-1 text-rate">{{ icon("star", "h-3.5 w-3.5") }}<span class="sr-only">{{ t('all.rating') }}</span>{{ m.rating | rating }}</p>
   {%- endif %}
   {%- endcall %}
   {%- endfor %}
