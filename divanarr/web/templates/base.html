@@ -73,6 +73,17 @@
     <div class="mt-auto flex flex-col items-start gap-2 px-3 pb-2 text-accent">
       {{ illustration("popcorn", "h-14 w-14") }}
       <p class="font-mono text-xs text-muted">{{ t('nav.footer') }}</p>
+      <div class="sidebar-meta">
+        <a href="https://github.com/gioxx/divanarr" rel="noopener noreferrer" target="_blank"
+           class="sidebar-meta-link -ml-1" aria-label="{{ t('nav.github') }}" title="{{ t('nav.github') }}">{{ icon("github", "h-4 w-4") }}</a>
+        <span>v{{ version }}</span>
+      </div>
+      <div class="sidebar-meta -mt-1.5">
+        <a href="https://github.com/gioxx/divanarr/blob/main/LICENSE" rel="noopener noreferrer" target="_blank"
+           class="sidebar-meta-link" title="{{ t('nav.license') }}">AGPL-3.0</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/gioxx" rel="noopener noreferrer" target="_blank" class="sidebar-meta-link">Gioxx</a>
+      </div>
     </div>
   </nav>
 

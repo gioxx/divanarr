@@ -227,6 +227,8 @@ def test_font_files_served(client: TestClient) -> None:
 def test_no_external_asset_urls(client: TestClient) -> None:
     css = (_WEB / "static" / "css" / "input.css").read_text()
     html = client.get("/_shell").text
+    # Plain navigation links to the project on GitHub are allowed; assets are not.
+    html = re.sub(r'<a href="https://github\.com/gioxx[^"]*"', "<a", html)
     pattern = r"fonts\.googleapis|gstatic|(?:src|href)=[\"']https?://|url\([\"']?(?:https?:)?//"
     assert not re.search(pattern, html)
     assert not re.search(pattern, css)
@@ -312,3 +314,16 @@ def test_status_chip_matches_icon_buttons_from_sm() -> None:
     for cls in ("sm:h-10", "sm:border", "sm:border-border", "sm:bg-surface", "rounded-md"):
         assert cls in rule, cls
     assert "sm:bg-surface-2" not in rule
+
+
+def test_sidebar_footer_shows_version_github_license_author(client: TestClient) -> None:
+    from divanarr import __version__
+
+    body = client.get("/_shell").text
+    footer = body[body.index("sidebar-meta"):]
+    footer = footer[:footer.index("</nav>")]
+    assert f"v{__version__}" in footer
+    assert 'href="https://github.com/gioxx/divanarr"' in footer
+    assert 'rel="noopener noreferrer"' in footer
+    assert "AGPL-3.0" in footer
+    assert "Gioxx" in footer

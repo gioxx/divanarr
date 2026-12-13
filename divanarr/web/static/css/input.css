@@ -78,6 +78,13 @@
     @apply inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md text-[13px] font-medium sm:h-10 sm:border sm:border-border sm:bg-surface sm:px-3;
   }
 
+  .sidebar-meta {
+    @apply flex flex-wrap items-center gap-x-1 gap-y-1 font-mono text-[11px] text-muted;
+  }
+  .sidebar-meta-link {
+    @apply inline-flex min-h-6 min-w-6 items-center justify-center rounded-sm underline-offset-2 hover:text-text hover:underline;
+  }
+
   .side-item {
     @apply flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium text-muted transition-colors hover:bg-surface-2 hover:text-text;
   }
@@ -333,6 +340,22 @@
   }
   .file-input::file-selector-button:hover {
     background-color: var(--border);
+  }
+  /* File picker and its submit button as one bordered box: [Browse | file name | Import]. */
+  .file-row {
+    @apply flex min-h-11 items-stretch overflow-hidden rounded-md border border-border bg-surface;
+  }
+  .file-row:focus-within {
+    @apply ring-2 ring-accent;
+  }
+  .file-row > .file-input {
+    @apply min-w-0 flex-1 self-center truncate pr-2;
+  }
+  .file-row > .file-input::file-selector-button {
+    @apply min-h-11 rounded-none border-0 border-r border-border;
+  }
+  .file-row-submit {
+    @apply inline-flex min-w-11 shrink-0 items-center justify-center gap-2 border-l border-border bg-surface-2 px-3 text-sm font-semibold text-text transition-colors hover:bg-border sm:px-4;
   }
 }
 
