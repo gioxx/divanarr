@@ -78,3 +78,46 @@ def test_index_season_and_episode_by_tokens():
     assert not index.has_episode_tokens(ExternalIds(imdb="tt9").tokens("show"), 1, 2)
     assert index.has_season_tokens(set(), 9)
     assert index.has_episode_tokens(set(), 9, 9)
+
+
+def test_library_rows_are_distinct_and_index_like_items(repo: Repo):
+    items = [_movie(tmdb=1, imdb="tt1"), _episode(1, 1, tvdb=5), _episode(1, 2, tvdb=5)]
+    with repo.transaction():
+        repo.replace_library("jellyfin", items, NOW)
+        repo.replace_library("plex", items, NOW)
+    rows = repo.library_rows()
+    assert len(rows) == 3
+    from_rows = LibraryIndex.from_rows(rows)
+    from_items = LibraryIndex.from_items(items)
+    assert vars(from_rows) == vars(from_items)
+
+
+def test_catalog_parses_the_inventory_outside_the_lock(repo: Repo, monkeypatch):
+    import threading
+
+    from divanarr import catalog as catalog_module
+    from divanarr.people import PeopleService
+
+    with repo.transaction():
+        repo.replace_library("jellyfin", [_movie(tmdb=1)], NOW)
+    held: list[bool] = []
+    original = LibraryIndex.from_rows
+
+    def spy(rows):
+        def try_lock() -> None:
+            got = repo.lock.acquire(blocking=False)
+            if got:
+                repo.lock.release()
+            held.append(not got)
+
+        probe = threading.Thread(target=try_lock)
+        probe.start()
+        probe.join()
+        return original(rows)
+
+    monkeypatch.setattr(catalog_module.LibraryIndex, "from_rows", staticmethod(spy))
+    built = catalog_module.build_catalog(
+        repo, PeopleService(repo), library_sources=["jellyfin"]
+    )
+    assert built.library is not None
+    assert held == [False]

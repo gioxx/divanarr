@@ -30,18 +30,44 @@ class LibraryIndex:
     def from_items(cls, items: Iterable[LibraryItem]) -> LibraryIndex:
         index = cls()
         for item in items:
-            if item.kind == "movie":
-                index._movies |= item.ids.tokens("movie")
-                continue
-            tokens = item.ids.tokens("show")
-            index._shows |= tokens
-            # Episodes without a season or episode number skip the season and episode sets.
-            for token in tokens:
-                if item.season is not None:
-                    index._seasons.add((token, item.season))
-                    if item.episode is not None:
-                        index._episodes.add((token, item.season, item.episode))
+            kind = "movie" if item.kind == "movie" else "show"
+            index._add(kind, item.ids.tokens(kind), item.season, item.episode)
         return index
+
+    @classmethod
+    def from_rows(
+        cls, rows: Iterable[tuple[str, str, int | None, int | None]]
+    ) -> LibraryIndex:
+        """Build from raw (kind, ids JSON, season, episode) rows, parsing each ids value once."""
+        index = cls()
+        parsed: dict[tuple[str, str], frozenset[str]] = {}
+        for item_kind, ids_json, season, episode in rows:
+            kind = "movie" if item_kind == "movie" else "show"
+            tokens = parsed.get((kind, ids_json))
+            if tokens is None:
+                tokens = ExternalIds.from_json(ids_json).tokens(kind)
+                parsed[(kind, ids_json)] = tokens
+            index._add(kind, tokens, season, episode)
+        return index
+
+    def _add(
+        self,
+        kind: Literal["movie", "show"],
+        tokens: frozenset[str],
+        season: int | None,
+        episode: int | None,
+    ) -> None:
+        if kind == "movie":
+            self._movies |= tokens
+            return
+        self._shows |= tokens
+        # Episodes without a season or episode number skip the season and episode sets.
+        if season is None:
+            return
+        for token in tokens:
+            self._seasons.add((token, season))
+            if episode is not None:
+                self._episodes.add((token, season, episode))
 
     def has_movie(self, ids: ExternalIds) -> bool:
         tokens = ids.tokens("movie")

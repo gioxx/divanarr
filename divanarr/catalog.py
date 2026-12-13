@@ -357,7 +357,8 @@ def build_catalog(
         seasons_in = repo.all_seasons()
         stored = repo.library_sources()
         # Hide nothing unless every library source has delivered its inventory.
-        library_items = repo.library_items() if wanted and wanted <= stored.keys() else None
+        library_rows = repo.library_rows() if wanted and wanted <= stored.keys() else None
+    library = None if library_rows is None else LibraryIndex.from_rows(library_rows)
     owner: dict[str, tuple[int, SourceAccount]] = {}
     for person in everyone:
         for account in person.accounts:
@@ -451,7 +452,7 @@ def build_catalog(
         noid_shows=noid_shows,
         without_ids=sorted(without),
         built_at=datetime.now(timezone.utc),
-        library=None if library_items is None else LibraryIndex.from_items(library_items),
+        library=library,
         movie_tokens=movie_tokens,
         show_tokens=show_tokens,
     )

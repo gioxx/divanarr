@@ -349,6 +349,14 @@ class Repo:
         ]
 
     @_locked
+    def library_rows(self) -> list[tuple[str, str, int | None, int | None]]:
+        """Raw distinct (kind, ids JSON, season, episode) rows; parse them outside the lock."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT kind, ids, season, episode FROM library_items"
+        ).fetchall()
+        return [(r[0], r[1], r[2], r[3]) for r in rows]
+
+    @_locked
     def library_sources(self) -> dict[str, tuple[datetime, int]]:
         rows = self._conn.execute(
             "SELECT source, refreshed_at, items FROM library_sources"
