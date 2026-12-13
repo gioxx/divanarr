@@ -285,6 +285,7 @@ async def test_jellyfin_library_lists_unwatched_items_with_show_ids(settings: Se
         await source.aclose()
     assert seen_params[0]["IncludeItemTypes"] == "Movie,Episode"
     assert seen_params[0]["Recursive"] == "true"
+    assert seen_params[0]["IsMissing"] == "false"
     assert "ProviderIds" in seen_params[0]["Fields"]
     assert [(i.kind, i.ids, i.season, i.episode) for i in items] == [
         ("movie", ExternalIds(tmdb=603), None, None),

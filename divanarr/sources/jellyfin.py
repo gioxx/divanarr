@@ -161,7 +161,12 @@ class JellyfinSource:
         """Every movie and episode on the server, watched or not. Episodes carry show ids."""
         items = await self._items(
             "/Items",
-            {"IncludeItemTypes": "Movie,Episode", "Recursive": "true", "Fields": "ProviderIds"},
+            {
+                "IncludeItemTypes": "Movie,Episode",
+                "Recursive": "true",
+                "Fields": "ProviderIds",
+                "IsMissing": "false",
+            },
         )
         series = await self._series("/Items")
         out: list[LibraryItem] = []
