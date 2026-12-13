@@ -10,7 +10,7 @@
   <p>{{ t('all.plays_range', min=low, max=high) if low != high else t('all.plays_one' if low == 1 else 'all.plays_other', n=low) }}</p>
   {%- endif %}
   {%- if m.rating is not none %}
-  <p class="flex items-center gap-1 text-text">{{ icon("star", "h-3.5 w-3.5 text-accent") }}<span class="sr-only">{{ t('all.rating') }}</span>{{ m.rating | rating }}</p>
+  <p class="flex items-center gap-1 text-rate">{{ icon("star", "h-3.5 w-3.5") }}<span class="sr-only">{{ t('all.rating') }}</span>{{ m.rating | rating }}</p>
   {%- endif %}
   {%- endcall %}
   {%- endfor %}

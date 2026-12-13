@@ -298,3 +298,74 @@ def test_switch_defaults_on_and_survives_reload(seeded: TestClient) -> None:
     seeded.post("/settings/library", data={"hide_missing": "0"})
     assert _switch_state(seeded.get("/settings").text) == "false"
     assert seeded.app.state.repo.kv_get("library.hide_missing", True) is False
+
+
+class _RowParser:
+    """Collects the tags found inside the first element with a given class."""
+
+    def __init__(self, html: str, css_class: str) -> None:
+        from html.parser import HTMLParser
+
+        found: list[tuple[str, dict[str, str | None]]] = []
+        state = {"depth": 0}
+
+        class P(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                a = dict(attrs)
+                if state["depth"] == 0 and css_class in (a.get("class") or "").split():
+                    state["depth"] = 1
+                    return
+                if state["depth"]:
+                    if tag not in {"input", "img", "br", "hr", "meta", "link", "path", "circle"}:
+                        state["depth"] += 1
+                    found.append((tag, a))
+
+            def handle_startendtag(self, tag, attrs):
+                if state["depth"]:
+                    found.append((tag, dict(attrs)))
+
+            def handle_endtag(self, tag):
+                if state["depth"]:
+                    state["depth"] -= 1
+
+        P().feed(html)
+        self.tags = found
+
+    def classes(self) -> list[str]:
+        return [c for _, a in self.tags for c in (a.get("class") or "").split()]
+
+    def has(self, tag: str, **attrs: str) -> bool:
+        return any(
+            t == tag and all(a.get(k) == v for k, v in attrs.items()) for t, a in self.tags
+        )
+
+
+def test_all_search_and_tabs_share_one_row(seeded: TestClient) -> None:
+    row = _RowParser(seeded.get("/all").text, "search-row")
+    assert row.has("input", id="q")
+    assert "segmented" in row.classes()
+
+
+def test_search_htmx_swaps_tabs_out_of_band(seeded: TestClient) -> None:
+    body = seeded.get("/all", params={"q": "matr"}, headers={"HX-Request": "true"}).text
+    assert 'id="all-tabs"' in body and 'hx-swap-oob="true"' in body
+    assert 'id="all-tabs"' in seeded.get("/all").text
+    assert 'hx-swap-oob="true"' not in seeded.get("/all").text.split('id="all-tabs"', 1)[1].split(">", 1)[0]
+
+
+def test_poster_meta_is_mono(seeded: TestClient) -> None:
+    card = _matrix_card(seeded.get("/all").text)
+    meta = card.split("mono-meta", 1)[1]
+    assert "1999" in meta
+    assert 'class="text-rate' in card or " text-rate" in card
+    assert "8.2" in card.split("text-rate", 1)[1]
+
+
+def test_empty_watched_by_all_uses_sofa(seeded: TestClient) -> None:
+    people = seeded.app.state.people
+    people.set_monitored([next(p.id for p in people.list() if p.name == "carol")])
+    results = seeded.get("/all").text.split('id="results"', 1)[1]
+    assert 'data-illustration="sofa"' in results
+    people.set_monitored([p.id for p in people.list() if p.name in ("alice", "bob")])
+    nomatch = seeded.get("/all", params={"q": "zzz"}).text.split('id="results"', 1)[1]
+    assert 'data-illustration="popcorn"' in nomatch

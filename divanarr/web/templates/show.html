@@ -10,9 +10,9 @@
 <header class="mt-3 flex items-start gap-4">
   <span class="show-poster"><img src="{{ poster_src(show.poster if show else none) }}" alt="" width="96" height="144" class="h-full w-full object-cover"></span>
   <div class="min-w-0 flex-1 pt-1">
-    <h1 class="text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">{{ title }}</h1>
+    <h1 class="text-2xl font-bold leading-tight sm:text-3xl">{{ title }}</h1>
     <p class="mt-1.5 text-sm text-muted">{{ t('history.show.watched_by', name=person.name) }}</p>
-    <p class="mt-0.5 text-sm text-muted">{{ t('history.episodes_one' if episode_count == 1 else 'history.episodes_other', n=episode_count) }}</p>
+    <p class="kicker mt-1">{{ t('history.episodes_one' if episode_count == 1 else 'history.episodes_other', n=episode_count) }}</p>
   </div>
 </header>
 
@@ -25,7 +25,7 @@
       <span class="episode-num">{{ t('history.episode_short', n='%02d' % e.episode) }}</span>
       <span class="min-w-0 flex-1">
         <span class="block text-[15px] font-medium leading-snug">{{ e.title }}</span>
-        <span class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+        <span class="mono-meta mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
           <time>{{ fdate(e.watched_at) }}</time>{{ badges(e.sources) }}
         </span>
       </span>

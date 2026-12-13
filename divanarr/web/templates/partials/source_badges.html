@@ -1,6 +1,6 @@
-{#- Text pills for the sources a title was watched on. Usage: {{ badges(item.sources) }} -#}
+{#- Text tags for the sources a title was watched on. Usage: {{ badges(item.sources) }} -#}
 {% macro badges(sources) -%}
 {%- for s in ["jellyfin", "plex", "tracearr"] if s in sources -%}
-<span class="source-badge">{{ t('source.' ~ s) }}</span>
+<span class="source-badge" data-source="{{ s }}">{{ t('source.' ~ s) }}</span>
 {%- endfor -%}
 {%- endmacro %}

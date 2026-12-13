@@ -182,3 +182,17 @@ def test_history_hides_deleted_movie(seeded: TestClient) -> None:
     assert "Bob Only Film" not in seeded.get(f"/history?person={bob}").text
     seeded.post("/settings/library", data={"hide_missing": "0"})
     assert "Bob Only Film" in seeded.get(f"/history?person={bob}").text
+
+
+def test_history_empty_uses_tv(seeded: TestClient) -> None:
+    carol = _person_id(seeded, "carol")
+    results = seeded.get("/history", params={"person": carol}).text.split('id="results"', 1)[1]
+    assert 'data-illustration="tv"' in results
+
+
+def test_history_person_and_search_one_row(seeded: TestClient) -> None:
+    from tests.web.test_all_page import _RowParser
+
+    row = _RowParser(seeded.get("/history").text, "search-row")
+    assert row.has("select", id="person")
+    assert row.has("input", id="q")

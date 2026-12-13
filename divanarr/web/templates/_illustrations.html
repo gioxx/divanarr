@@ -1,6 +1,6 @@
 {# Line illustrations on a 64px grid (currentColor). Usage: {{ illustration("popcorn", "h-14 w-14") }} #}
 {% macro illustration(name, cls="h-14 w-14") -%}
-<svg class="{{ cls }}" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+<svg class="{{ cls }}" data-illustration="{{ name }}" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
 {%- if name == "popcorn" -%}
 <path d="M14 26h36l-5 32H19z"/><path d="M24 26l2 32M40 26l-2 32M32 26v32"/><path d="M14 26c-4-6 2-12 7-9 0-7 9-9 11-3 3-6 12-4 11 3 5-3 11 3 7 9"/>
 {%- elif name == "sofa" -%}

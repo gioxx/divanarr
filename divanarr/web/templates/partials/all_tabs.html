@@ -1,0 +1,9 @@
+{#- Film/Seasons segmented control; rendered inside the search row and re-sent out of band on HTMX swaps. -#}
+<div id="all-tabs" role="group" aria-label="{{ t('all.tabs.label') }}" class="segmented"{% if partial %} hx-swap-oob="true"{% endif %}>
+  {%- for key, count in (("movies", movies | length), ("seasons", seasons | length)) %}
+  <a href="{{ tab_urls[key] }}" class="segment"{% if tab == key %} aria-current="page"{% endif %}
+     hx-get="{{ tab_urls[key] }}" hx-target="#results" hx-swap="innerHTML" hx-push-url="true">
+    <span>{{ t('all.tab.' ~ key) }}</span><span class="segment-count">{{ count }}</span>
+  </a>
+  {%- endfor %}
+</div>

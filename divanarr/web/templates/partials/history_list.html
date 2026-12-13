@@ -2,16 +2,17 @@
 {%- from "partials/poster_card.html" import poster_src with context -%}
 {%- from "partials/source_badges.html" import badges with context -%}
 {%- from "_icons.html" import icon -%}
-<div role="group" aria-label="{{ t('history.kinds.label') }}" class="tabs">
+{%- from "_illustrations.html" import illustration -%}
+<div role="group" aria-label="{{ t('history.kinds.label') }}" class="segmented mt-3">
   {%- for key in ("all", "movie", "show") %}
-  <a href="{{ kind_urls[key] }}" class="tab"{% if kind == key %} aria-current="page"{% endif %}
+  <a href="{{ kind_urls[key] }}" class="segment"{% if kind == key %} aria-current="page"{% endif %}
      hx-get="{{ kind_urls[key] }}" hx-target="#results" hx-swap="innerHTML" hx-push-url="true">
     <span>{{ t('history.kind.' ~ key) }}</span>
   </a>
   {%- endfor %}
 </div>
 
-<div class="mt-4">
+<div class="mt-3">
 {%- if items %}
   <ul class="history-list">
     {%- for i in items %}
@@ -21,14 +22,14 @@
         <span class="history-thumb"><img src="{{ poster_src(i.poster) }}" alt="" width="56" height="84" loading="lazy" decoding="async" class="h-full w-full object-cover"></span>
         <span class="min-w-0 flex-1">
           <span class="line-clamp-2 text-[15px] font-semibold leading-snug">{{ i.title }}</span>
-          <span class="mt-0.5 block text-xs text-muted">
+          <span class="mono-meta mt-0.5 block">
             {%- if i.kind == "movie" -%}
             {{ t('history.movie') }}{% if i.year %} · {{ i.year }}{% endif %}
             {%- else -%}
             {{ t('history.episodes_one' if i.episodes_watched == 1 else 'history.episodes_other', n=i.episodes_watched) }}
             {%- endif -%}
           </span>
-          <span class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+          <span class="mono-meta mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
             <time>{{ fdate(i.last_watched_at) }}</time>{{ badges(i.sources) }}
           </span>
         </span>
@@ -39,7 +40,7 @@
   </ul>
 {%- else %}
   <div class="empty-state">
-    <span class="empty-icon">{{ icon("history", "h-7 w-7") }}</span>
+    {{ illustration("tv", "h-16 w-16") }}
     {%- if not person %}
     <p>{{ t('history.empty.no_people') }} <a href="/settings" class="font-semibold text-accent underline">{{ t('nav.settings') }}</a></p>
     {%- elif not has_history %}
