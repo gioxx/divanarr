@@ -156,6 +156,8 @@
   "trakt.sync.now_for": "Sync now, {user}",
   "trakt.enabled.switch": "Automatic sync for {user}",
   "trakt.account.link": "Details for {user}",
+  "trakt.account.settings": "Settings",
+  "trakt.account.settings_for": "Settings for {user}",
   "trakt.delete.button": "Remove",
   "trakt.delete.label": "Remove {user}",
   "trakt.delete.confirm": "Remove the Trakt account {user} from Divanarr? Nothing is deleted on Trakt.",

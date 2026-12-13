@@ -3,14 +3,7 @@
 {%- from "partials/source_badges.html" import badges with context -%}
 {%- from "_icons.html" import icon -%}
 {%- from "_illustrations.html" import illustration -%}
-<div role="group" aria-label="{{ t('history.kinds.label') }}" class="segmented mt-3">
-  {%- for key in ("all", "movie", "show") %}
-  <a href="{{ kind_urls[key] }}" class="segment"{% if kind == key %} aria-current="page"{% endif %}
-     hx-get="{{ kind_urls[key] }}" hx-target="#results" hx-swap="innerHTML" hx-push-url="true">
-    <span>{{ t('history.kind.' ~ key) }}</span>
-  </a>
-  {%- endfor %}
-</div>
+{%- if partial %}{% include "partials/history_kinds.html" %}{% endif %}
 
 <div class="mt-3">
 {%- if items %}

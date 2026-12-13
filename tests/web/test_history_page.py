@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -196,3 +197,15 @@ def test_history_person_and_search_one_row(seeded: TestClient) -> None:
     row = _RowParser(seeded.get("/history").text, "search-row")
     assert row.has("select", id="person")
     assert row.has("input", id="q")
+
+
+def test_kind_switch_sits_in_search_row_and_is_resent_out_of_band(seeded: TestClient) -> None:
+    page = seeded.get("/history").text
+    start = page.index('role="search"')
+    form = page[start:page.index("</form>", start)]
+    assert 'id="history-kinds"' in form
+    assert page.count('id="history-kinds"') == 1
+    assert 'hx-swap-oob' not in form
+
+    partial = seeded.get("/history?kind=movie", headers={"HX-Request": "true"}).text
+    assert re.search(r'id="history-kinds"[^>]*hx-swap-oob="true"', partial)

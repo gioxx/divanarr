@@ -26,21 +26,19 @@
 <section class="mt-4" aria-labelledby="accounts-title">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <h2 id="accounts-title" class="text-lg">{{ t('trakt.accounts.title') }}</h2>
-    <div class="flex gap-2">
+    <div class="flex flex-wrap gap-2">
+      <form method="post" action="/trakt/connect" hx-post="/trakt/connect" hx-target="#device-flow" hx-swap="outerHTML" class="flex">
+        <button type="submit" class="btn-primary">{{ icon("plus", "mr-2 h-4 w-4") }}{{ t('trakt.connect.button') }}</button>
+      </form>
       {%- if accounts %}
       <form method="post" action="/trakt/sync" class="flex">
         <button type="submit" class="btn-secondary">{{ icon("refresh", "mr-2 h-4 w-4") }}{{ t('trakt.sync.all') }}</button>
       </form>
       {%- endif %}
-      <form method="post" action="/trakt/connect" hx-post="/trakt/connect" hx-target="#device-flow" hx-swap="outerHTML" class="flex">
-        <button type="submit" class="btn-primary">{{ icon("plus", "mr-2 h-4 w-4") }}{{ t('trakt.connect.button') }}</button>
-      </form>
+      <a href="/trakt/titles" class="btn-secondary">{{ icon("settings", "mr-2 h-4 w-4") }}{{ t('trakt.titles.link') }}</a>
     </div>
   </div>
   <div id="device-flow" aria-live="polite"></div>
-  <div class="mt-3 flex">
-    <a href="/trakt/titles" class="btn-secondary">{{ icon("settings", "mr-2 h-4 w-4") }}{{ t('trakt.titles.link') }}</a>
-  </div>
   {%- if accounts %}
   <ul class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
     {%- for a in accounts %}

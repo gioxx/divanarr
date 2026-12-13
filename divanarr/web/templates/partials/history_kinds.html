@@ -1,0 +1,9 @@
+{#- All/Movies/Shows segmented control; rendered inside the search row and re-sent out of band on HTMX swaps. -#}
+<div id="history-kinds" role="group" aria-label="{{ t('history.kinds.label') }}" class="segmented history-kinds"{% if partial %} hx-swap-oob="true"{% endif %}>
+  {%- for key in ("all", "movie", "show") %}
+  <a href="{{ kind_urls[key] }}" class="segment"{% if kind == key %} aria-current="page"{% endif %}
+     hx-get="{{ kind_urls[key] }}" hx-target="#results" hx-swap="innerHTML" hx-push-url="true">
+    <span>{{ t('history.kind.' ~ key) }}</span>
+  </a>
+  {%- endfor %}
+</div>

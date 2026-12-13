@@ -4,7 +4,7 @@
 {% block content %}
 <h1 class="text-2xl font-bold sm:text-3xl">{{ t('history.title') }}</h1>
 
-<form method="get" action="/history" role="search" class="search-row"
+<form method="get" action="/history" role="search" class="search-row search-row-wrap"
       hx-get="/history" hx-target="#results" hx-swap="innerHTML" hx-push-url="true"
       hx-trigger="change from:#person, input changed delay:300ms from:#q, search from:#q">
   <input type="hidden" id="kind-field" name="kind" value="{{ kind }}">
@@ -27,6 +27,7 @@
     <input type="search" id="q" name="q" value="{{ q }}" autocomplete="off" enterkeyhint="search"
            placeholder="{{ t('history.search.placeholder') }}" class="search-input">
   </div>
+  {% include "partials/history_kinds.html" %}
   <noscript><button type="submit" class="btn-secondary">{{ t('history.person.submit') }}</button></noscript>
 </form>
 

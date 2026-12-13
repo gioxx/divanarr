@@ -303,3 +303,12 @@ def test_no_dead_empty_icon_or_tint_accent_or_more_icon() -> None:
     assert "empty-icon" not in blob
     assert "tint-accent" not in blob
     assert 'name == "more"' not in blob
+
+
+def test_status_chip_matches_icon_buttons_from_sm() -> None:
+    css = (Path(__file__).resolve().parents[2] / "divanarr" / "web" / "static" / "css" / "input.css").read_text()
+    rule = re.search(r"\.chip \{\s*@apply ([^;]+);", css).group(1).split()
+    # Same box as .btn-icon from sm up: 40px tall, 1px border, surface background, 6px radius.
+    for cls in ("sm:h-10", "sm:border", "sm:border-border", "sm:bg-surface", "rounded-md"):
+        assert cls in rule, cls
+    assert "sm:bg-surface-2" not in rule

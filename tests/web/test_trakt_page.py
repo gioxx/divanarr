@@ -336,3 +336,21 @@ def test_recent_empty_state_uses_tv_illustration(tclient: TestClient) -> None:
     recent = body.split('id="recent-title"', 1)[1]
     assert 'data-illustration="tv"' in recent.split("</section>", 1)[0]
     assert "empty-icon" not in body
+
+
+def test_trakt_actions_share_one_row_connect_first(tclient: TestClient) -> None:
+    _account(tclient)
+    body = tclient.get("/trakt").text
+    connect = body.index('action="/trakt/connect"')
+    sync = body.index('action="/trakt/sync"')
+    titles = body.index('href="/trakt/titles"')
+    flow = body.index('id="device-flow"')
+    assert connect < sync < titles < flow
+
+
+def test_account_card_has_settings_button_next_to_sync_and_delete(tclient: TestClient) -> None:
+    account_id = _account(tclient)
+    body = tclient.get("/trakt").text
+    card = body[body.index(f'action="/trakt/{account_id}/sync"') - 600:body.index(f'action="/trakt/{account_id}/delete"')]
+    assert f'href="/trakt/{account_id}" class="btn-secondary' in card
+    assert "Settings" in card or "Impostazioni" in card
