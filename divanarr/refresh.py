@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from divanarr.db import Repo
 from divanarr.keys import TitleIndex
+from divanarr.library import LibraryItem
 from divanarr.models import ExternalIds, SeasonInfo, SourceAccount, WatchFact
 from divanarr.people import PeopleService
 from divanarr.sources import Source
@@ -114,9 +115,8 @@ class Refresher:
             for account in accounts:
                 facts[account.id] = await source.watched(account)
             seasons = await source.seasons()
-            library = getattr(source, "library", None)
-            inventory = await library() if library is not None else None
             total = sum(len(v) for v in facts.values())
+            inventory = await self._read_inventory(source, total)
             # One transaction, no awaits inside: readers see all of it or none of it.
             with self._repo.transaction():
                 self._repo.upsert_accounts(accounts, started)
@@ -134,6 +134,30 @@ class Refresher:
             return None
         per_source[source.name] = (True, None, total)
         return accounts
+
+    async def _read_inventory(self, source: Source, total: int) -> list[LibraryItem] | None:
+        """The source's inventory, or None to keep the stored one. Never fails the facts."""
+        library = getattr(source, "library", None)
+        if library is None:
+            return None
+        try:
+            inventory = await library()
+        except Exception:
+            logger.warning(
+                "source %s: inventory read failed, keeping the previous one",
+                source.name,
+                exc_info=True,
+            )
+            return None
+        if not inventory and total > 0:
+            logger.warning(
+                "source %s: inventory came back empty while %d facts did not, "
+                "keeping the previous one",
+                source.name,
+                total,
+            )
+            return None
+        return inventory
 
     async def _tracearr_steps(self, source, accounts: list[SourceAccount]) -> None:
         candidates: dict[str, tuple[ExternalIds, str]] = {}

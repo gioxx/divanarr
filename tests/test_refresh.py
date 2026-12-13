@@ -161,16 +161,52 @@ async def test_refresh_stores_inventory_with_facts(repo):
     assert set(repo.library_sources()) == {"jellyfin"}
 
 
-async def test_failed_source_keeps_previous_inventory(repo):
-    jf = FakeSource("jellyfin", ["alice"])
+async def test_inventory_failure_keeps_old_inventory_and_still_stores_facts(repo, caplog):
+    jf = FakeSource("jellyfin", ["alice"], {"alice": [_fact("jellyfin-alice", "Old", 1)]})
     jf.library_items = [LibraryItem("movie", ExternalIds(tmdb=1))]
     refresher = _make(repo, [jf], [])
     await refresher.run()
+    stored_at = repo.library_sources()["jellyfin"]
+    jf.facts_by_user = {"alice": [_fact("jellyfin-alice", "New", 2)]}
     jf.library_items = [LibraryItem("movie", ExternalIds(tmdb=9))]
     jf.fail_on = "library"
-    await refresher.run()
+    with caplog.at_level("WARNING", logger="divanarr.refresh"):
+        report = await refresher.run()
+    assert [f.title for f in repo.all_facts()] == ["New"]
     assert [i.ids.tmdb for i in repo.library_items()] == [1]
-    assert repo.last_runs()["jellyfin"]["ok"] is False
+    assert repo.library_sources()["jellyfin"] == stored_at
+    assert repo.last_runs()["jellyfin"]["ok"] is True
+    assert report.per_source["jellyfin"] == (True, None, 1)
+    warning = next(r for r in caplog.records if "inventory" in r.getMessage())
+    assert warning.levelname == "WARNING" and warning.exc_info is not None
+
+
+async def test_empty_inventory_with_facts_keeps_old_inventory(repo, caplog):
+    jf = FakeSource("jellyfin", ["alice"], {"alice": [_fact("jellyfin-alice", "M", 1)]})
+    jf.library_items = [LibraryItem("movie", ExternalIds(tmdb=1))]
+    refresher = _make(repo, [jf], [])
+    await refresher.run()
+    jf.library_items = []
+    with caplog.at_level("WARNING", logger="divanarr.refresh"):
+        await refresher.run()
+    assert [i.ids.tmdb for i in repo.library_items()] == [1]
+    assert repo.library_sources()["jellyfin"][1] == 1
+    assert repo.last_runs()["jellyfin"]["ok"] is True
+    assert any(
+        r.levelname == "WARNING" and "empty" in r.getMessage() for r in caplog.records
+    )
+
+
+async def test_empty_inventory_without_facts_is_stored(repo):
+    jf = FakeSource("jellyfin", ["alice"], {"alice": [_fact("jellyfin-alice", "M", 1)]})
+    jf.library_items = [LibraryItem("movie", ExternalIds(tmdb=1))]
+    refresher = _make(repo, [jf], [])
+    await refresher.run()
+    jf.facts_by_user = {}
+    jf.library_items = []
+    await refresher.run()
+    assert repo.library_items() == []
+    assert repo.library_sources()["jellyfin"][1] == 0
 
 
 async def test_concurrent_runs_share_one_execution(repo):
