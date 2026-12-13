@@ -18,7 +18,7 @@ LOOPBACK_NAMES = frozenset({"localhost"})
 
 
 def _valid_port(port: str) -> bool:
-    return port.isascii() and port.isdigit() and len(port) <= 5
+    return port.isascii() and port.isdigit() and len(port) <= 5 and 1 <= int(port) <= 65535
 
 
 def is_ip_or_localhost(host: str) -> bool:
@@ -28,6 +28,8 @@ def is_ip_or_localhost(host: str) -> bool:
         if end < 0:
             return False
         literal, rest = host[1:end], host[end + 1:]
+        if "%" in literal:  # a zone id names a local interface, never a served address
+            return False
         if rest and not (rest.startswith(":") and _valid_port(rest[1:])):
             return False
         try:

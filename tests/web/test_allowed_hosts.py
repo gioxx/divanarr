@@ -59,6 +59,7 @@ def dclient(settings: Settings) -> Iterator[TestClient]:
     [
         "192.0.2.10:8090", "192.0.2.10", "[2001:db8::1]:8090", "[2001:db8::1]",
         "localhost", "localhost:8090", "LOCALHOST", "127.0.0.1", "127.0.0.1:8090", "[::1]:8090",
+        "192.0.2.10:1", "192.0.2.10:65535",
     ],
 )
 def test_empty_list_accepts_ip_literals_and_localhost(dclient: TestClient, host: str) -> None:
@@ -71,6 +72,8 @@ def test_empty_list_accepts_ip_literals_and_localhost(dclient: TestClient, host:
         "evil.example", "evil.example:8090", "divanarr.example.local", "2001:db8::1",
         "[2001:db8::1]:x", "[evil.example]", "192.0.2.10:", "192.0.2.10:80:80", "0x7f.1",
         "192.0.2.10.evil.example", "", "[2001:db8::1]extra",
+        "[fe80::1%eth0]", "[fe80::1%25eth0]:8090", "192.0.2.10:99999", "192.0.2.10:0",
+        "[2001:db8::1]:65536", "localhost:0",
     ],
 )
 def test_empty_list_rejects_names(dclient: TestClient, host: str) -> None:
