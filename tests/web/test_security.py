@@ -1,6 +1,7 @@
 import re
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 from fastapi.testclient import TestClient
@@ -191,3 +192,8 @@ def test_asset_urls_carry_content_hash_that_changes_with_css(tmp_path, monkeypat
     deps.asset_version.cache_clear()
     assert first != second
     assert re.fullmatch(r"[0-9a-f]{10}", first)
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"])
+def test_api_docs_are_not_served(client: TestClient, path: str) -> None:
+    assert client.get(path).status_code == 404

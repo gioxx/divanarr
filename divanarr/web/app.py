@@ -152,7 +152,11 @@ def create_app(
             with state.repo.lock:
                 state.conn.close()
 
-    app = FastAPI(title="Divanarr", version=__version__, lifespan=lifespan)
+    app = FastAPI(
+        title="Divanarr", version=__version__, lifespan=lifespan,
+        # No public API: the schema and docs pages would only map the routes.
+        docs_url=None, redoc_url=None, openapi_url=None,
+    )
     app.add_middleware(SameOriginMiddleware)
     if settings.allowed_hosts:
         # DNS rebinding guard: a request whose Host is not listed never reaches the app.
