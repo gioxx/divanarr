@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from divanarr.db import Repo, connect, migrate
-from divanarr.links import ICONS, LinkError, LinksService
+from divanarr.links import ICONS, MAX_LINKS, LinkError, LinksService
 
 URL = "https://app.example.local/"
 
@@ -33,6 +33,13 @@ def test_add_trims_and_appends_in_order(links: LinksService) -> None:
         "ftp://x.example.local",
         "https://",
         "https://" + "a" * 2050,
+        "JaVaScRiPt:alert(1)",
+        "  javascript:alert(1)",
+        "java\tscript:alert(1)",
+        "\x00javascript:alert(1)",
+        "https://\xa0x.example.local",
+        "https://x.example.local/\u200bpath",
+        "https://x.example.local:99999/",
     ],
 )
 def test_rejects_bad_urls(links: LinksService, url: str) -> None:
@@ -121,3 +128,43 @@ def test_rejects_control_characters_spaces_and_missing_slashes(links: LinksServi
         with pytest.raises(LinkError):
             links.add("X", url, "link")
     assert links.list() == []
+
+
+def _raw_insert(links: LinksService, name: str, url: str, icon: str, position: int) -> None:
+    with links._repo.transaction():
+        links._repo.conn.execute(
+            "INSERT INTO links (name, url, icon, position) VALUES (?, ?, ?, ?)",
+            (name, url, icon, position),
+        )
+
+
+def test_list_skips_bad_stored_urls_and_maps_unknown_icons(links: LinksService) -> None:
+    _raw_insert(links, "Evil", "javascript:alert(1)", "sonarr", 0)
+    _raw_insert(links, "Odd", "https://odd.example.local/", "no-such-logo", 1)
+    listed = links.list()
+    assert [(link.name, link.icon) for link in listed] == [("Odd", "link")]
+    # A hidden row still takes part in ordering, so moves and deletes keep working.
+    links.move(listed[0].id, "up")
+    links.delete(listed[0].id)
+    assert links.list() == []
+
+
+def test_check_stored_refuses_what_add_would(links: LinksService) -> None:
+    links.add("Fine", URL, "sonarr")
+    links.check_stored()
+    for row in (
+        ("Evil", "javascript:alert(1)", "link"),
+        ("x" * 41, URL, "link"),
+        (" padded ", URL, "link"),
+        ("Data", "data:text/html,x", "link"),
+    ):
+        fresh = LinksService(links._repo)
+        _raw_insert(fresh, *row, 5)
+        with pytest.raises(LinkError):
+            fresh.check_stored()
+        with fresh._repo.transaction():
+            fresh._repo.conn.execute("DELETE FROM links WHERE position = 5")
+    for i in range(MAX_LINKS):
+        _raw_insert(links, f"L{i}", URL, "link", 10 + i)
+    with pytest.raises(LinkError):
+        links.check_stored()

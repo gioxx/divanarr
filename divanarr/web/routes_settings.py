@@ -24,7 +24,7 @@ from divanarr import db as db_module
 from divanarr import i18n
 from divanarr.catalog import build_catalog
 from divanarr.db import SCHEMA_VERSION, Repo, connect, migrate
-from divanarr.links import ICON_LABELS, ICONS, LinkError, LinksService
+from divanarr.links import ICON_LABELS, ICONS, MAX_LINKS, LinkError, LinksService
 from divanarr.people import MAX_NAME_LENGTH, PeopleService
 from divanarr.trakt.importer import ImportSummary, TraktImportError, import_old_backup
 from divanarr.trakt.sync import source_data
@@ -112,6 +112,7 @@ def _links_context(
         "link_icon_labels": ICON_LABELS,
         "link_error": link_error,
         "link_form": link_form,
+        "max_links": MAX_LINKS,
     }
 
 
@@ -478,7 +479,8 @@ def _validate_database(path: Path) -> None:
             people.monitored()
             build_catalog(repo, people)
             repo.library_items()
-            LinksService(repo).list()
+            # Restored links are rendered as hrefs: hold them to the rules add() applies.
+            LinksService(repo).check_stored()
         except Exception:
             raise RestoreError("settings.error.sqlite") from None
     except sqlite3.Error:

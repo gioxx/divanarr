@@ -1,4 +1,5 @@
 import io
+import re
 import sqlite3
 import zipfile
 from pathlib import Path
@@ -123,8 +124,11 @@ def test_every_icon_has_a_file() -> None:
     assert len(set(ICONS)) == len(ICONS)
     for key in ICONS[1:]:
         text = (APPS / f"{key}.svg").read_text()
-        assert "<script" not in text.lower()
-        assert " on" not in text
+        assert "<script" not in text.lower(), key
+        assert "<foreignobject" not in text.lower(), key
+        assert not re.search(r"\son[a-z]+\s*=", text, re.I), key
+        for ref in re.findall(r"(?:xlink:)?href\s*=\s*[\"']([^\"']*)", text, re.I):
+            assert ref.startswith(("#", "data:")), (key, ref[:40])
     assert (APPS / "LICENSE").read_text().lstrip().startswith("Apache License")
 
 
@@ -181,3 +185,92 @@ def test_restore_rejects_a_malformed_links_table(web: TestClient, tmp_path: Path
     web.app.state.links.add(**SONARR)
     assert _restore(web, _zip(path)).status_code == 400
     assert [link.name for link in _links(web)] == ["Sonarr"]
+
+
+def _v5_with(tmp_path: Path, rows: list[tuple[str, str, str]]) -> bytes:
+    path = tmp_path / "crafted-links.db"
+    path.unlink(missing_ok=True)
+    conn = db_module.connect(path)
+    db_module.migrate(conn)
+    conn.executemany(
+        "INSERT INTO links (name, url, icon, position) VALUES (?, ?, ?, ?)",
+        [(*row, i) for i, row in enumerate(rows)],
+    )
+    conn.commit()
+    conn.execute("PRAGMA journal_mode = DELETE")
+    conn.close()
+    return _zip(path)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [("Evil", "javascript:alert(1)", "link")],
+        [("Data", "data:text/html,<script>x</script>", "link")],
+        [("x" * 41, "https://a.example.local/", "link")],
+        [(f"L{i}", "https://a.example.local/", "link") for i in range(31)],
+    ],
+    ids=["javascript", "data", "long-name", "31-links"],
+)
+def test_restore_refuses_links_add_would_refuse(web: TestClient, tmp_path: Path, rows) -> None:
+    web.app.state.links.add(**SONARR)
+    response = _restore(web, _v5_with(tmp_path, rows))
+    assert response.status_code == 400
+    assert [(link.name, link.url) for link in _links(web)] == [("Sonarr", SONARR["url"])]
+    assert "javascript:" not in web.get("/settings").text
+
+
+def test_restore_accepts_unknown_icon_as_generic(web: TestClient, tmp_path: Path) -> None:
+    payload = _v5_with(tmp_path, [("Odd", "https://odd.example.local/", "future-logo")])
+    assert _restore(web, payload).status_code == 303
+    assert [(link.name, link.icon) for link in _links(web)] == [("Odd", "link")]
+
+
+def test_logo_select_has_a_preview(web: TestClient) -> None:
+    web.app.state.links.add(**SONARR)
+    body = web.get("/settings").text
+    edit = re.search(r'<select id="link-\d+-icon".*?</select>', body, re.S).group(0)
+    assert "data-link-icon" in edit
+    box = body[body.rindex('<div class="select-box">', 0, body.index(edit)):body.index(edit)]
+    assert re.search(r'<img data-link-preview-img[^>]*src="/static/img/apps/sonarr.svg"', box)
+    assert re.search(r'<span data-link-preview-generic[^>]*hidden', box)
+    new = body[:body.index('id="link-new-icon"')]
+    new_box = new[new.rindex('<div class="select-box">'):]
+    assert re.search(r'<img data-link-preview-img[^>]*hidden', new_box)
+    assert "src=" not in re.search(r"<img data-link-preview-img[^>]*>", new_box).group(0)
+
+
+def test_refused_edit_keeps_stored_values_for_cancel(web: TestClient) -> None:
+    link = web.app.state.links.add(**SONARR)
+    response = web.post(
+        f"/settings/links/{link.id}",
+        data={"name": "Renamed", "url": "ftp://x.example.local", "icon": "nope"},
+        headers=HX,
+    )
+    assert response.status_code == 400
+    body = response.text
+    assert f'id="link-{link.id}-url" name="url" value="ftp://x.example.local"' in body
+    assert f'data-stored="{SONARR["url"]}"' in body
+    assert 'data-stored="Sonarr"' in body
+    assert 'data-stored="sonarr"' in body
+    assert "<details class=\"link-edit\" open>" in body
+
+
+def test_action_controls_have_stable_ids_and_focus_fallbacks(web: TestClient) -> None:
+    a = web.app.state.links.add(**SONARR)
+    body = web.post("/settings/links", data={**SONARR, "name": "B"}, headers=HX).text
+    for suffix in ("up", "down", "edit", "delete"):
+        assert f'id="link-{a.id}-{suffix}"' in body
+    assert 'id="links-title" class="card-title" tabindex="-1"' in body
+    assert f'data-focus-fallback="link-{a.id}-up"' in body
+    assert 'data-focus-fallback="link-new-name"' in body
+
+
+def test_limit_comes_from_max_links(web: TestClient, monkeypatch) -> None:
+    from divanarr.web import routes_settings
+
+    monkeypatch.setattr(routes_settings, "MAX_LINKS", 1)
+    web.app.state.links.add(**SONARR)
+    body = web.get("/settings").text
+    assert 'id="link-new-name"' not in body
+    assert "You can keep up to 30 links" in body

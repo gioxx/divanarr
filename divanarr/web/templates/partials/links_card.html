@@ -1,7 +1,8 @@
 {#- Settings card: quick links to the user's other services.
-    Context: links, link_icons, link_icon_labels, link_error (message or None) and link_form
-    (a refused submission: id is None for the add form). Every form posts, then swaps this card;
-    without JS the server answers 303 to /settings. -#}
+    Context: links, link_icons, link_icon_labels, max_links, link_error (message or None) and
+    link_form (a refused submission: id is None for the add form). Every form posts, then swaps
+    this card; without JS the server answers 303 to /settings. data-focus-fallback names what
+    app.js focuses after the swap when the control that was used is gone or disabled. -#}
 {%- from "_icons.html" import icon %}
 {%- macro logo(key) -%}
 {%- if key == "link" -%}
@@ -10,15 +11,27 @@
 <img src="/static/img/apps/{{ key }}.svg" alt="" width="20" height="20" class="link-logo">
 {%- endif -%}
 {%- endmacro %}
-{%- macro icon_options(selected) -%}
-{%- for key in link_icons %}
-<option value="{{ key }}"{% if key == selected %} selected{% endif %}>{{ t('settings.links.icon_generic') if key == 'link' else link_icon_labels[key] }}</option>
-{%- endfor %}
+{#- Logo picker: the select plus a 20px preview of the chosen logo (app.js keeps it in step).
+    `stored` is the saved value Cancel goes back to after a refused edit. -#}
+{%- macro icon_select(id, selected, stored=none) -%}
+{%- set sel = selected if selected in link_icons else "link" %}
+<div class="select-box">
+  <span class="link-preview" aria-hidden="true">
+    <img data-link-preview-img alt="" width="20" height="20" class="h-5 w-5"{% if sel != 'link' %} src="/static/img/apps/{{ sel }}.svg"{% else %} hidden{% endif %}>
+    <span data-link-preview-generic class="text-muted"{% if sel != 'link' %} hidden{% endif %}>{{ icon("link", "h-5 w-5") }}</span>
+  </span>
+  <select id="{{ id }}" name="icon" class="select-input h-11 pl-11" data-link-icon{% if stored is not none %} data-stored="{{ stored }}"{% endif %}>
+    {%- for key in link_icons %}
+    <option value="{{ key }}"{% if key == sel %} selected{% endif %}>{{ t('settings.links.icon_generic') if key == 'link' else link_icon_labels[key] }}</option>
+    {%- endfor %}
+  </select>
+  <span class="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 -rotate-90 text-muted">{{ icon("back", "h-4 w-4") }}</span>
+</div>
 {%- endmacro %}
 {%- set swap = 'hx-target="#links-card" hx-swap="outerHTML"' %}
 {%- set failed_add = link_form if link_form and link_form.id is none else none %}
 <section id="links-card" class="card" aria-labelledby="links-title" data-swap-errors>
-  <h2 id="links-title" class="card-title">{{ t('settings.links.title') }}</h2>
+  <h2 id="links-title" class="card-title" tabindex="-1">{{ t('settings.links.title') }}</h2>
   <p class="mt-1 text-sm text-muted">{{ t('settings.links.hint') }}</p>
   {%- if link_error %}
   <div role="alert" class="mt-3 flex items-start gap-2 rounded-md border border-danger bg-surface p-3">
@@ -32,55 +45,51 @@
     {%- for link in links %}
     {%- set failed = link_form if link_form and link_form.id == link.id else none %}
     {%- set base = "/settings/links/" ~ link.id %}
+    {%- set ref = "link-" ~ link.id %}
     {%- set at_edge = {"up": loop.first, "down": loop.last} %}
     <li class="link-row">
-      <div class="link-row-main">
-        {{ logo(link.icon) }}
-        <div class="link-text">
-          <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer" class="link-name">{{ link.name }}<span class="sr-only"> {{ t('a11y.new_tab') }}</span></a>
-          <p class="link-url">{{ link.url }}</p>
-        </div>
-        <div class="link-actions">
-          {%- for direction in ("up", "down") %}
-          <form method="post" action="{{ base }}/move" hx-post="{{ base }}/move" {{ swap | safe }}>
-            <input type="hidden" name="direction" value="{{ direction }}">
-            <button type="submit" class="btn-icon" aria-label="{{ t('settings.links.' ~ direction, name=link.name) }}"{% if at_edge[direction] %} disabled{% endif %}>{{ icon(direction, "h-4 w-4") }}</button>
-          </form>
-          {%- endfor %}
-          <span class="link-action-slot" aria-hidden="true"></span>
-          <span class="link-action-slot" aria-hidden="true"></span>
-        </div>
+      {{ logo(link.icon) }}
+      <div class="link-text">
+        <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer" class="link-name">{{ link.name }}<span class="sr-only"> {{ t('a11y.new_tab') }}</span></a>
+        <p class="link-url">{{ link.url }}</p>
       </div>
-      <details class="link-edit"{% if failed %} open{% endif %}>
-        <summary class="btn-icon link-edit-toggle" aria-label="{{ t('settings.links.edit', name=link.name) }}">{{ icon("edit", "h-4 w-4") }}</summary>
-        <form method="post" action="{{ base }}" hx-post="{{ base }}" {{ swap | safe }} class="link-form mt-3">
-          {%- set values = failed or link %}
-          <div class="link-field">
-            <label for="link-{{ link.id }}-name" class="link-label">{{ t('settings.links.name') }}</label>
-            <input type="text" id="link-{{ link.id }}-name" name="name" value="{{ values.name }}" required maxlength="40" autocomplete="off" class="text-input w-full">
-          </div>
-          <div class="link-field link-field-url">
-            <label for="link-{{ link.id }}-url" class="link-label">{{ t('settings.links.url') }}</label>
-            <input type="url" inputmode="url" id="link-{{ link.id }}-url" name="url" value="{{ values.url }}" required maxlength="2048" autocomplete="off" spellcheck="false" class="text-input w-full font-mono text-sm">
-          </div>
-          <div class="link-field link-field-icon">
-            <label for="link-{{ link.id }}-icon" class="link-label">{{ t('settings.links.icon') }}</label>
-            <div class="select-box">
-              <select id="link-{{ link.id }}-icon" name="icon" class="select-input h-11">{{ icon_options(values.icon) }}
-              </select>
-              <span class="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 -rotate-90 text-muted">{{ icon("back", "h-4 w-4") }}</span>
-            </div>
-          </div>
-          <div class="link-form-buttons">
-            <button type="submit" class="btn-primary">{{ t('settings.links.save') }}</button>
-            <button type="reset" class="btn-secondary" data-details-close>{{ t('settings.links.cancel') }}</button>
-          </div>
+      <div class="link-actions">
+        {%- for direction in ("up", "down") %}
+        <form method="post" action="{{ base }}/move" hx-post="{{ base }}/move" {{ swap | safe }}
+              data-focus-fallback="{{ ref }}-{{ 'down' if direction == 'up' else 'up' }}">
+          <input type="hidden" name="direction" value="{{ direction }}">
+          <button type="submit" id="{{ ref }}-{{ direction }}" class="btn-icon" aria-label="{{ t('settings.links.' ~ direction, name=link.name) }}"{% if at_edge[direction] %} disabled{% endif %}>{{ icon(direction, "h-4 w-4") }}</button>
         </form>
-      </details>
-      <form method="post" action="{{ base }}/delete" hx-post="{{ base }}/delete" {{ swap | safe }}
-            hx-confirm="{{ t('settings.links.delete_confirm', name=link.name) }}"
-            data-confirm="{{ t('settings.links.delete_confirm', name=link.name) }}" class="link-delete">
-        <button type="submit" class="btn-icon text-danger" aria-label="{{ t('settings.links.delete', name=link.name) }}">{{ icon("trash", "h-4 w-4") }}</button>
+        {%- endfor %}
+        <details class="link-edit"{% if failed %} open{% endif %}>
+          <summary id="{{ ref }}-edit" class="btn-icon link-edit-toggle" aria-label="{{ t('settings.links.edit', name=link.name) }}" aria-controls="{{ ref }}-form">{{ icon("edit", "h-4 w-4") }}</summary>
+        </details>
+        <form method="post" action="{{ base }}/delete" hx-post="{{ base }}/delete" {{ swap | safe }}
+              hx-confirm="{{ t('settings.links.delete_confirm', name=link.name) }}"
+              data-confirm="{{ t('settings.links.delete_confirm', name=link.name) }}" data-focus-fallback="links-title">
+          <button type="submit" id="{{ ref }}-delete" class="btn-icon text-danger" aria-label="{{ t('settings.links.delete', name=link.name) }}">{{ icon("trash", "h-4 w-4") }}</button>
+        </form>
+      </div>
+      {#- Shown while the edit toggle above is open (CSS :has), so it needs no JS. #}
+      <form method="post" action="{{ base }}" hx-post="{{ base }}" {{ swap | safe }} id="{{ ref }}-form"
+            class="link-form link-edit-form" data-focus-fallback="{{ ref }}-edit">
+        {%- set values = failed or link %}
+        <div class="link-field">
+          <label for="{{ ref }}-name" class="link-label">{{ t('settings.links.name') }}</label>
+          <input type="text" id="{{ ref }}-name" name="name" value="{{ values.name }}"{% if failed %} data-stored="{{ link.name }}"{% endif %} required maxlength="40" autocomplete="off" class="text-input w-full">
+        </div>
+        <div class="link-field link-field-url">
+          <label for="{{ ref }}-url" class="link-label">{{ t('settings.links.url') }}</label>
+          <input type="url" inputmode="url" id="{{ ref }}-url" name="url" value="{{ values.url }}"{% if failed %} data-stored="{{ link.url }}"{% endif %} required maxlength="2048" autocomplete="off" spellcheck="false" class="text-input w-full font-mono text-sm">
+        </div>
+        <div class="link-field link-field-icon">
+          <label for="{{ ref }}-icon" class="link-label">{{ t('settings.links.icon') }}</label>
+          {{ icon_select(ref ~ "-icon", values.icon, link.icon if failed else none) }}
+        </div>
+        <div class="link-form-buttons">
+          <button type="submit" class="btn-primary">{{ t('settings.links.save') }}</button>
+          <button type="button" class="btn-secondary" data-details-close="{{ ref }}-edit">{{ t('settings.links.cancel') }}</button>
+        </div>
       </form>
     </li>
     {%- endfor %}
@@ -89,8 +98,8 @@
   <p class="mt-3 text-sm text-muted">{{ t('settings.links.empty') }}</p>
   {%- endif %}
 
-  {%- if links | length < 30 %}
-  <form method="post" action="/settings/links" hx-post="/settings/links" {{ swap | safe }} class="link-form mt-4 border-t border-border pt-4" aria-labelledby="links-add-title">
+  {%- if links | length < max_links %}
+  <form method="post" action="/settings/links" hx-post="/settings/links" {{ swap | safe }} class="link-form mt-4 border-t border-border pt-4" aria-labelledby="links-add-title" data-focus-fallback="link-new-name">
     <h3 id="links-add-title" class="link-form-title font-semibold">{{ t('settings.links.add_title') }}</h3>
     <div class="link-field">
       <label for="link-new-name" class="link-label">{{ t('settings.links.name') }}</label>
@@ -102,11 +111,7 @@
     </div>
     <div class="link-field link-field-icon">
       <label for="link-new-icon" class="link-label">{{ t('settings.links.icon') }}</label>
-      <div class="select-box">
-        <select id="link-new-icon" name="icon" class="select-input h-11">{{ icon_options(failed_add.icon if failed_add else 'link') }}
-        </select>
-        <span class="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 -rotate-90 text-muted">{{ icon("back", "h-4 w-4") }}</span>
-      </div>
+      {{ icon_select("link-new-icon", failed_add.icon if failed_add else "link") }}
     </div>
     <div class="link-form-buttons">
       <button type="submit" class="btn-primary">{{ icon("plus", "mr-2 h-4 w-4") }}{{ t('settings.links.add') }}</button>

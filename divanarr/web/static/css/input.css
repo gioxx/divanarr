@@ -483,14 +483,11 @@
     @apply inline-flex min-w-11 shrink-0 items-center justify-center gap-2 border-l border-border bg-surface-2 px-3 text-sm font-semibold text-text transition-colors hover:bg-border sm:px-4;
   }
 
-  /* Links card. A row is logo + name/URL + four 40px actions; below sm the actions wrap to a
-     second line. Edit (a <details> summary) and delete follow the row in the DOM, so they are
-     placed over the two empty slots: focus order stays up, down, edit, (edit form), delete. */
+  /* Links card. A row wraps: logo + name/URL, then the four 40px actions (on their own line
+     below sm), then the edit form across the full width. DOM order is the visual order:
+     up, down, edit, delete, then the edit form, shown while the edit <details> is open. */
   .link-row {
-    @apply relative py-3;
-  }
-  .link-row-main {
-    @apply flex flex-wrap items-center gap-x-3 gap-y-2;
+    @apply flex flex-wrap items-center gap-x-3 gap-y-2 py-3;
   }
   .link-logo {
     @apply flex h-5 w-5 shrink-0 items-center justify-center;
@@ -499,10 +496,10 @@
     @apply min-w-0 flex-1 basis-[calc(100%-2rem)] sm:basis-0;
   }
   .link-name {
-    @apply block truncate font-semibold leading-6 underline-offset-2 hover:underline;
+    @apply block truncate font-semibold underline-offset-2 hover:underline;
   }
   .link-url {
-    @apply truncate font-mono text-xs leading-4 text-muted;
+    @apply truncate font-mono text-xs text-muted;
   }
   .link-actions {
     @apply ml-auto flex shrink-0 gap-2;
@@ -510,15 +507,8 @@
   .link-actions .btn-icon:disabled {
     @apply cursor-not-allowed border-dashed bg-transparent text-border hover:bg-transparent hover:text-border;
   }
-  .link-action-slot {
-    @apply h-10 w-10;
-  }
-  .link-edit-toggle,
-  .link-delete {
-    @apply absolute top-[3.75rem] sm:top-3;
-  }
   .link-edit-toggle {
-    @apply right-12 cursor-pointer list-none;
+    @apply cursor-pointer list-none;
   }
   .link-edit-toggle::-webkit-details-marker {
     display: none;
@@ -526,8 +516,16 @@
   .link-edit[open] .link-edit-toggle {
     @apply border-accent text-text;
   }
-  .link-delete {
-    @apply right-0;
+  .link-row > .link-edit-form {
+    display: none;
+    flex-basis: 100%;
+  }
+  .link-row:has(.link-edit[open]) > .link-edit-form {
+    display: flex;
+  }
+  /* Logo preview inside the select, left of the label. */
+  .link-preview {
+    @apply pointer-events-none absolute left-3 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center;
   }
   .link-form {
     @apply flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end;

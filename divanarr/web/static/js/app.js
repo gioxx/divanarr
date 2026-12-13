@@ -122,8 +122,7 @@
 })();
 
 // Cards marked data-swap-errors re-render themselves on a 400 (the form with its message),
-// so htmx swaps that response instead of dropping it. A Cancel button with
-// data-details-close resets its form and closes the enclosing <details>.
+// so htmx swaps that response instead of dropping it.
 (function () {
   "use strict";
   document.addEventListener("htmx:beforeSwap", function (event) {
@@ -133,10 +132,74 @@
       event.detail.isError = false;
     }
   });
+})();
+
+// Links card (Settings).
+// - The logo <select data-link-icon> keeps its 20px preview in step with the choice.
+// - Cancel (data-details-close="<summary id>") puts back the stored values (data-stored,
+//   present after a refused edit, else the form's defaults) and closes the edit toggle.
+// - After a swap, focus returns to the control that was used, else the form's
+//   data-focus-fallback, else the card heading: the old nodes are gone.
+(function () {
+  "use strict";
+  function syncPreview(select) {
+    var box = select.closest(".select-box");
+    if (!box) return;
+    var img = box.querySelector("[data-link-preview-img]");
+    var generic = box.querySelector("[data-link-preview-generic]");
+    if (!img || !generic) return;
+    var isGeneric = select.value === "link";
+    if (!isGeneric) img.setAttribute("src", "/static/img/apps/" + encodeURIComponent(select.value) + ".svg");
+    img.hidden = isGeneric;
+    generic.hidden = !isGeneric;
+  }
+  document.addEventListener("change", function (event) {
+    if (event.target.matches && event.target.matches("select[data-link-icon]")) syncPreview(event.target);
+  });
   document.addEventListener("click", function (event) {
     var button = event.target.closest("[data-details-close]");
     if (!button) return;
-    var details = button.closest("details");
-    if (details) details.open = false;
+    var form = button.closest("form");
+    if (form) {
+      form.reset();
+      form.querySelectorAll("[data-stored]").forEach(function (field) {
+        field.value = field.getAttribute("data-stored");
+      });
+      form.querySelectorAll("select[data-link-icon]").forEach(syncPreview);
+    }
+    var toggle = document.getElementById(button.getAttribute("data-details-close"));
+    var details = toggle && toggle.closest("details");
+    if (details) {
+      details.open = false;
+      toggle.focus();
+    }
+  });
+
+  var pending = null;
+  document.addEventListener("htmx:beforeRequest", function (event) {
+    var form = event.detail.elt;
+    if (!form.closest || !form.closest("#links-card")) return;
+    var active = document.activeElement;
+    pending = [
+      active && form.contains(active) ? active.id : "",
+      form.getAttribute("data-focus-fallback") || "",
+      "links-title",
+    ];
+  });
+  document.addEventListener("htmx:afterRequest", function (event) {
+    // Nothing is swapped after a failed request (other than the 400 the card re-renders).
+    if (!event.detail.successful && event.detail.xhr.status !== 400) pending = null;
+  });
+  document.addEventListener("htmx:afterSettle", function () {
+    if (!pending || !document.getElementById("links-card")) return;
+    var ids = pending;
+    pending = null;
+    for (var i = 0; i < ids.length; i++) {
+      var el = ids[i] && document.getElementById(ids[i]);
+      if (el && !el.disabled && el.getClientRects().length) {
+        el.focus();
+        return;
+      }
+    }
   });
 })();

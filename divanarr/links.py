@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
@@ -108,7 +109,8 @@ def clean_url(url: str) -> str:
     cleaned = url.strip()
     if not cleaned or len(cleaned) > MAX_URL_LENGTH:
         raise LinkError("settings.links.error.url")
-    if any(ord(ch) <= 32 or ord(ch) == 127 for ch in cleaned):
+    # No whitespace of any kind (tab, NBSP...) and no control or format characters inside.
+    if any(ch.isspace() or unicodedata.category(ch) in ("Cc", "Cf") for ch in cleaned):
         raise LinkError("settings.links.error.url")
     try:
         parts = urlsplit(cleaned)
@@ -134,11 +136,35 @@ class LinksService:
         self._repo = repo
 
     def list(self) -> builtins.list[Link]:
+        """Links in display order. A row whose URL is not a valid http(s) URL (a hand-edited
+        database) is left out, and an unknown icon shows as the generic one."""
         with self._repo.lock:
             rows = self._repo.conn.execute(
                 "SELECT id, name, url, icon, position FROM links ORDER BY position, id"
             ).fetchall()
-        return [Link(r[0], r[1], r[2], r[3], r[4]) for r in rows]
+        links = []
+        for r in rows:
+            try:
+                url = clean_url(r[2]) if isinstance(r[2], str) else None
+            except LinkError:
+                url = None
+            if url is None:
+                continue
+            icon = clean_icon(r[3]) if isinstance(r[3], str) else "link"
+            links.append(Link(r[0], str(r[1]), url, icon, r[4]))
+        return links
+
+    def check_stored(self) -> None:
+        """Raise LinkError unless every stored row would pass add() (used on restore)."""
+        with self._repo.lock:
+            rows = self._repo.conn.execute("SELECT name, url, icon FROM links").fetchall()
+        if len(rows) > MAX_LINKS:
+            raise LinkError("settings.links.error.limit")
+        for name, url, icon in rows:
+            if not (isinstance(name, str) and isinstance(url, str) and isinstance(icon, str)):
+                raise LinkError("settings.links.error.url")
+            if clean_name(name) != name or clean_url(url) != url:
+                raise LinkError("settings.links.error.url")
 
     def _get(self, link_id: int) -> Link:
         row = self._repo.conn.execute(
@@ -178,9 +204,9 @@ class LinksService:
     def move(self, link_id: int, direction: Literal["up", "down"]) -> None:
         """Swap with the neighbour above or below; at either end nothing changes."""
         with self._repo.transaction():
-            current = self._get(link_id)
-            ordered = self.list()
-            index = next(i for i, link in enumerate(ordered) if link.id == current.id)
+            self._get(link_id)
+            ordered = self._ordered_ids()
+            index = ordered.index(link_id)
             other = index - 1 if direction == "up" else index + 1
             if not 0 <= other < len(ordered):
                 return
@@ -191,10 +217,14 @@ class LinksService:
         with self._repo.transaction():
             self._get(link_id)
             self._repo.conn.execute("DELETE FROM links WHERE id = ?", (link_id,))
-            self._renumber(self.list())
+            self._renumber(self._ordered_ids())
 
-    def _renumber(self, ordered: builtins.list[Link]) -> None:
+    def _ordered_ids(self) -> builtins.list[int]:
+        rows = self._repo.conn.execute("SELECT id FROM links ORDER BY position, id").fetchall()
+        return [r[0] for r in rows]
+
+    def _renumber(self, ordered: builtins.list[int]) -> None:
         self._repo.conn.executemany(
             "UPDATE links SET position = ? WHERE id = ?",
-            [(position, link.id) for position, link in enumerate(ordered)],
+            [(position, link_id) for position, link_id in enumerate(ordered)],
         )
