@@ -3,20 +3,20 @@
 {%- set nav_items = [("all", "/all", "nav.all"), ("history", "/history", "nav.history"), ("trakt", "/trakt", "nav.trakt"), ("settings", "/settings", "nav.settings")] -%}
 {#- Keep in sync with --bg in static/css/tokens.css. -#}
 {%- set theme_colors = {"light": "#F5F7FB", "dark": "#0B1220"} -%}
-{%- macro prefs_buttons(menu=false) -%}
+{%- macro prefs_buttons() -%}
 <form method="post" action="/prefs" hx-post="/prefs" hx-swap="none" class="contents">
   <button type="submit" name="theme" value="{{ next_theme }}"
-          class="{{ 'menu-item' if menu else 'btn-icon' }}"
+          class="btn-icon"
           aria-label="{{ t('theme.switch', current=t('theme.' ~ theme), next=t('theme.' ~ next_theme)) }}"
           title="{{ t('theme.switch', current=t('theme.' ~ theme), next=t('theme.' ~ next_theme)) }}">
-    {{ icon(theme) }}{% if menu %}<span>{{ t('theme.label') }}: {{ t('theme.' ~ theme) }}</span>{% endif %}
+    {{ icon(theme) }}
   </button>
   {%- set other = 'en' if lang == 'it' else 'it' %}
   <button type="submit" name="lang" value="{{ other }}" lang="{{ other }}"
-          class="{{ 'menu-item' if menu else 'btn-icon' }}"
-          {%- if not menu %} aria-label="{{ other | upper }} — {{ t('lang.switch') }}"{% endif %}
+          class="btn-icon"
+          aria-label="{{ other | upper }} — {{ t('lang.switch') }}"
           title="{{ t('lang.switch') }}">
-    {{ icon("globe") }}{% if menu %}<span>{{ t('lang.switch') }}</span>{% endif %}
+    {{ icon("globe") }}
   </button>
 </form>
 {%- endmacro -%}
@@ -54,8 +54,8 @@
 
   <header class="safe-top sticky top-0 z-30 bg-bg">
     <div class="palette-stripe" aria-hidden="true"></div>
-    <div class="flex h-14 items-center gap-0.5 border-b border-border pl-3 pr-1 sm:gap-1 sm:pl-4 sm:pr-2">
-      <a href="/all" class="mr-auto flex min-h-11 min-w-0 items-center gap-2 rounded-xl pr-2" aria-label="{{ t('app.title') }}">
+    <div class="flex h-14 items-center gap-0.5 border-b border-border pl-3 pr-3 sm:gap-1 sm:pl-4 sm:pr-4">
+      <a href="/all" class="mr-auto flex min-h-11 min-w-0 items-center gap-2 rounded-md pr-2" aria-label="{{ t('app.title') }}">
         <img src="/static/img/logo.svg" alt="" class="h-8 w-8 shrink-0" width="32" height="32">
         <span class="truncate font-sans text-lg font-semibold tracking-tight">divanarr<span aria-hidden="true" class="text-accent">_</span></span>
       </a>
@@ -84,7 +84,7 @@
   <div class="md:pl-60">
     <main id="main" tabindex="-1" class="pb-nav mx-auto max-w-screen-2xl px-3 pt-4 outline-none sm:px-4 md:pb-10 lg:px-6">
       {%- if source_errors %}
-      <div role="alert" class="mb-4 flex gap-3 rounded-2xl border border-danger bg-surface p-4">
+      <div role="alert" class="mb-4 flex gap-3 rounded-md border border-danger bg-surface p-4">
         <span class="text-danger">{{ icon("alert", "mt-0.5 h-5 w-5 shrink-0") }}</span>
         <div class="min-w-0">
           <p class="font-semibold">{{ t('errors.title') }}</p>

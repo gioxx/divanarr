@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_illustrations.html" import illustration %}
 {% from "partials/poster_card.html" import poster_src with context %}
 {% from "partials/source_badges.html" import badges with context %}
 {% block title %}{{ t('trakt.title') }} · {{ t('app.title') }}{% endblock %}
@@ -17,7 +18,7 @@
 
 {%- if not configured %}
 <div class="empty-state mt-6">
-  <span class="empty-icon">{{ icon("trakt", "h-7 w-7") }}</span>
+  {{ illustration("tv", "h-14 w-14") }}
   <p class="text-base font-semibold text-text">{{ t('trakt.empty.title') }}</p>
   <p>{{ t('trakt.empty.body') }}</p>
 </div>
@@ -47,7 +48,10 @@
     {%- endfor %}
   </ul>
   {%- else %}
-  <p class="mt-4 text-sm text-muted">{{ t('trakt.accounts.none') }}</p>
+  <div class="empty-state mt-4">
+    {{ illustration("tv", "h-14 w-14") }}
+    <p>{{ t('trakt.accounts.none') }}</p>
+  </div>
   {%- endif %}
 </section>
 
@@ -63,7 +67,7 @@
           <span class="line-clamp-2 text-[15px] font-semibold leading-snug">{{ r.title }}{% if r.season is not none and r.episode is not none %} · S{{ '%02d' % r.season }}E{{ '%02d' % r.episode }}{% endif %}</span>
           <span class="mt-0.5 block text-xs text-muted">{{ r.person }}</span>
           <span class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-            <time>{{ ago(r.when) if r.when else '—' }}</time>{{ badges(r.sources) }}
+            <time class="font-mono">{{ ago(r.when) if r.when else '—' }}</time>{{ badges(r.sources) }}
           </span>
         </span>
       </div>

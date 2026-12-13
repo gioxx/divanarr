@@ -73,6 +73,7 @@
   "source.plex": "Plex",
   "source.tracearr": "Tracearr",
   "settings.title": "Settings",
+  "settings.kicker": "Preferences, sources and maintenance",
   "settings.notice.renamed": "Name saved.",
   "settings.notice.moved": "Account moved.",
   "settings.notice.cleared": "Poster cache cleared.",

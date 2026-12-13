@@ -1,4 +1,5 @@
 import io
+import re
 import sqlite3
 import zipfile
 from datetime import UTC, datetime
@@ -640,3 +641,23 @@ def test_settings_shows_inventory_counts(seeded: TestClient) -> None:
     body = seeded.get("/settings").text
     assert "2.340 elementi in libreria" in body
     assert "Titoli non più presenti sui tuoi server. Trakt riceve comunque ogni visione." in body
+
+
+def test_settings_has_kicker(seeded: TestClient) -> None:
+    body = seeded.get("/settings").text
+    assert re.search(r"</h1>\s*<p class=\"kicker[^\"]*\">", body)
+
+
+def test_settings_prefs_are_segmented_without_menu_items(seeded: TestClient) -> None:
+    body = seeded.get("/settings").text
+    assert "menu-item" not in body
+    assert body.count('class="segmented') >= 2
+    assert re.search(r'name="theme" value="dark"[^>]*>', body)
+    assert body.count('aria-pressed="true"') >= 2  # current theme, current language
+
+
+def test_no_oversized_radii_in_templates() -> None:
+    root = Path(__file__).resolve().parents[2] / "divanarr" / "web" / "templates"
+    for path in root.rglob("*.html"):
+        text = path.read_text()
+        assert "rounded-2xl" not in text and "rounded-xl" not in text, path

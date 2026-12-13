@@ -322,3 +322,10 @@ def test_people_sheet_on_trakt_shows_its_own_title_and_hint(tclient: TestClient)
     assert "Whose watches go to Trakt?" in body
     assert "Only what the selected people watched is sent." in body
     assert "Who has to have watched it?" not in body  # not the /all copy
+
+
+def test_trakt_empty_state_uses_illustration(client: TestClient, tclient: TestClient) -> None:
+    client.cookies.set("lang", "en")
+    assert 'data-illustration="tv"' in client.get("/trakt").text  # not configured
+    tclient.cookies.set("lang", "en")
+    assert 'data-illustration="tv"' in tclient.get("/trakt").text  # configured, no accounts

@@ -14,16 +14,19 @@
   </div>
   <p class="mt-1 text-sm text-muted">
     {%- if a.last %}
-    {{ t('trakt.run.last', when=ago(a.last_at)) }}
+    <span class="font-mono text-xs">{{ t('trakt.run.last', when=ago(a.last_at)) }}</span>
     {%- else %}{{ t('trakt.run.never') }}{% endif %}
   </p>
   {%- if a.last %}
   {%- if a.last.ok %}
-  <p class="mt-1 text-sm">
-    {{ t('trakt.run.movies_one' if a.last.sent_movies == 1 else 'trakt.run.movies_other', n=a.last.sent_movies) }}
+  <p class="mt-1 flex items-start gap-1.5 text-sm">
+    <span class="text-ok">{{ icon("check", "mt-0.5 h-4 w-4 shrink-0") }}</span>
+    <span class="font-mono text-xs leading-5">
+    {{- t('trakt.run.movies_one' if a.last.sent_movies == 1 else 'trakt.run.movies_other', n=a.last.sent_movies) }}
     · {{ t('trakt.run.episodes_one' if a.last.sent_episodes == 1 else 'trakt.run.episodes_other', n=a.last.sent_episodes) }}
     {%- if a.skipped %} · {{ t('trakt.run.skipped', n=fnum(a.skipped)) }}
-    {%- if a.skipped_reasons %} ({% for reason, n in a.skipped_reasons %}{{ t('trakt.run.skipped_reason.' ~ reason, n=fnum(n)) }}{{ ", " if not loop.last }}{% endfor %}){% endif %}{% endif %}
+    {%- if a.skipped_reasons %} ({% for reason, n in a.skipped_reasons %}{{ t('trakt.run.skipped_reason.' ~ reason, n=fnum(n)) }}{{ ", " if not loop.last }}{% endfor %}){% endif %}{% endif -%}
+    </span>
   </p>
   {%- else %}
   <p class="mt-1 flex items-start gap-1.5 break-words text-sm font-semibold text-danger">{{ icon("alert", "mt-0.5 h-4 w-4 shrink-0") }}<span>{{ t('trakt.run.error', error=a.last.error) }}</span></p>

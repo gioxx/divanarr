@@ -73,6 +73,7 @@
   "source.plex": "Plex",
   "source.tracearr": "Tracearr",
   "settings.title": "Impostazioni",
+  "settings.kicker": "Preferenze, sorgenti e manutenzione",
   "settings.notice.renamed": "Nome salvato.",
   "settings.notice.moved": "Account spostato.",
   "settings.notice.cleared": "Cache delle locandine svuotata.",

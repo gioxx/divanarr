@@ -404,3 +404,12 @@ def test_card_without_skips_shows_no_skipped_text(tclient: TestClient) -> None:
     acc = store.add_account("carol", TOKENS, baseline_at=NOW)
     store.record_run(acc, True, 1, 0, json.dumps({"total": 0, "by_reason": {}, "items": []}), None)
     assert "skipped" not in _card(tclient, acc)
+
+
+def test_account_card_numbers_are_mono(tclient: TestClient) -> None:
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)
+    store.record_run(acc, True, 3, 5, "[]", None)
+    body = tclient.get("/trakt").text
+    assert re.search(r'<span class="font-mono[^"]*">3 movies', body)
+    assert re.search(r'<span class="font-mono[^"]*">Last sync', body)
