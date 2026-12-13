@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -161,3 +162,27 @@ def test_poster_image_is_cached_by_the_browser(client: TestClient, monkeypatch) 
     assert response.content == b"png-bytes"
     assert response.headers["cache-control"] == "public, max-age=86400"
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+_WEB = Path(__file__).parent.parent.parent / "divanarr" / "web"
+
+
+def test_font_files_served(client: TestClient) -> None:
+    css = (_WEB / "static" / "css" / "input.css").read_text()
+    face_urls = re.findall(r"@font-face\s*\{[^}]*?url\(([^)]+)\)", css)
+    assert len(face_urls) == 2
+    for raw in face_urls:
+        path = raw.strip("'\"")
+        assert path.startswith("/static/fonts/")
+        response = client.get(path)
+        assert response.status_code == 200
+        assert len(response.content) > 10_000
+
+
+def test_no_external_asset_urls(client: TestClient) -> None:
+    css = (_WEB / "static" / "css" / "input.css").read_text()
+    html = client.get("/_shell").text
+    pattern = r"fonts\.googleapis|gstatic|(?:src|href)=[\"']https?://|url\([\"']?(?:https?:)?//"
+    assert not re.search(pattern, html)
+    assert not re.search(pattern, css)
+    assert "http://" not in css and "https://" not in css

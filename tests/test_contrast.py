@@ -14,6 +14,18 @@ PAIRS = [
     ("danger", "surface"),
     ("danger", "surface-2"),
     ("accent", "surface"),
+    ("ok", "surface"),
+    ("ok", "surface-2"),
+    ("warn", "surface"),
+    ("warn", "surface-2"),
+    ("rate", "surface"),
+    ("rate", "surface-2"),
+    ("accent", "bg"),
+    ("accent", "surface-2"),
+    ("danger-text", "danger"),
+    ("text", "badge-jellyfin"),
+    ("text", "badge-plex"),
+    ("text", "badge-tracearr"),
 ]
 
 
@@ -67,5 +79,5 @@ def test_system_theme_fallback_matches_explicit_themes() -> None:
     css = TOKENS.read_text()
     for theme in ("light", "dark"):
         explicit = _theme_tokens(css, theme)
-        assert len(explicit) == 10
+        assert len(explicit) == 16
         assert _system_tokens(css, theme) == explicit

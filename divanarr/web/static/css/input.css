@@ -4,6 +4,22 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: "Geist";
+  src: url("/static/fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/static/fonts/GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 @layer base {
   html {
     -webkit-tap-highlight-color: transparent;
@@ -11,6 +27,12 @@
   }
   body {
     @apply bg-bg font-sans text-text antialiased;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-bold tracking-[-0.02em];
   }
   :focus-visible {
     outline: 2px solid var(--accent);
