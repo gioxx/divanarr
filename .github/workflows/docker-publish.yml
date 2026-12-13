@@ -8,15 +8,16 @@ on:
       - '[0-9]+\.[0-9]+\.[0-9]+' # Match major.minor.patch (e.g., 0.6.1)
       - '[0-9]+\.[0-9]+'         # Match major.minor (e.g., 0.6)
 
+# Least privilege: each job gets only what it needs.
 permissions:
   contents: read
-  packages: write
-  actions: read
 
 # Pushes to main only test and build the image; registries are updated on release tags.
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -35,6 +36,10 @@ jobs:
   docker:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      actions: read
     steps:
       - name: Checkout
         uses: actions/checkout@v7
