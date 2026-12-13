@@ -85,9 +85,6 @@
   .sidebar-about-repo {
     @apply -mx-1.5 flex min-h-6 items-center gap-2 rounded-md px-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-2;
   }
-  .sidebar-about-link {
-    @apply inline-flex min-h-6 items-center underline-offset-2 hover:text-text hover:underline;
-  }
   /* Data table: bordered box, mono numbers, one tbody per record so detail rows stay grouped. */
   .data-table-wrap {
     @apply overflow-x-auto rounded-md border border-border bg-surface;

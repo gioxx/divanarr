@@ -316,7 +316,7 @@ def test_status_chip_matches_icon_buttons_from_sm() -> None:
     assert "sm:bg-surface-2" not in rule
 
 
-def test_sidebar_footer_shows_version_github_license_author(client: TestClient) -> None:
+def test_sidebar_footer_shows_repo_and_version_only(client: TestClient) -> None:
     from divanarr import __version__
 
     body = client.get("/_shell").text
@@ -325,5 +325,4 @@ def test_sidebar_footer_shows_version_github_license_author(client: TestClient) 
     assert f"v{__version__}" in footer
     assert 'href="https://github.com/gioxx/divanarr"' in footer
     assert 'rel="noopener noreferrer"' in footer
-    assert "AGPL-3.0" in footer
-    assert "Gioxx" in footer
+    assert "AGPL" not in footer and "©" not in footer
