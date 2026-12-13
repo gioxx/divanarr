@@ -18,7 +18,7 @@
 
 {%- for season, rows in seasons %}
 <section class="mt-7" aria-labelledby="season-{{ season }}">
-  <h2 id="season-{{ season }}" class="text-lg font-semibold tracking-tight">{{ t('history.season', n=season) }}</h2>
+  <h2 id="season-{{ season }}" class="text-lg">{{ t('history.season', n=season) }}</h2>
   <ol class="episode-list mt-2">
     {%- for e in rows %}
     <li class="episode-row">

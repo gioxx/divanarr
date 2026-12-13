@@ -7,7 +7,8 @@ PREFS = {"theme": "dark"}
 
 
 def _post(client: TestClient, headers: dict[str, str]):
-    return client.post("/prefs", data=PREFS, headers=headers)
+    # HX-Request keeps the 204 + HX-Refresh path; these tests are about the origin check only.
+    return client.post("/prefs", data=PREFS, headers={"HX-Request": "true", **headers})
 
 
 def test_requests_without_origin_headers_pass(client: TestClient) -> None:

@@ -12,7 +12,7 @@
 {%- endif %}
 {%- endmacro %}
 {% block content %}
-<h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">{{ t('settings.title') }}</h1>
+<h1 class="text-2xl sm:text-3xl">{{ t('settings.title') }}</h1>
 <p class="kicker mt-1">{{ t('settings.kicker') }}</p>
 
 {%- if error %}
@@ -49,7 +49,7 @@
           <span id="lang-label" class="font-semibold">{{ t('lang.label') }}</span>
           <div role="group" aria-labelledby="lang-label" class="segmented">
             {%- for value in ("en", "it") %}
-            <button type="submit" name="lang" value="{{ value }}" lang="{{ value }}" class="segment"{% if lang == value %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}>
+            <button type="submit" name="lang" value="{{ value }}" lang="{{ value }}" aria-label="{{ t('lang.name.' ~ value) }}" class="segment"{% if lang == value %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}>
               <span>{{ value }}</span>
             </button>
             {%- endfor %}

@@ -16,6 +16,8 @@
   "theme.light": "Light",
   "theme.dark": "Dark",
   "theme.switch": "Theme: {current}. Switch to {next}",
+  "lang.name.en": "English",
+  "lang.name.it": "Italiano",
   "lang.label": "Language",
   "lang.switch": "Passa all'italiano",
   "errors.title": "Some sources could not be refreshed",

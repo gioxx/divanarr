@@ -17,13 +17,13 @@
 {%- endmacro %}
 {% block content %}
 <a href="/trakt" class="back-link">{{ icon("back", "h-4 w-4") }}{{ t('trakt.titles.back') }}</a>
-<h1 class="mt-1 min-w-0 text-2xl font-semibold tracking-tight sm:text-3xl">{{ t('trakt.titles.title') }}</h1>
+<h1 class="mt-1 min-w-0 text-2xl sm:text-3xl">{{ t('trakt.titles.title') }}</h1>
 <p class="mt-1 text-sm text-muted">{{ t('trakt.titles.intro') }}</p>
 
 <form method="get" action="/trakt/titles" role="search" class="search-row relative flex-wrap items-end">
   <label for="q" class="sr-only">{{ t('trakt.titles.search.label') }}</label>
   <div class="search-box mr-[3.25rem]">
-    <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted">{{ icon("search") }}</span>
+    <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted">{{ icon("search") }}</span>
     <input type="search" id="q" name="q" value="{{ q }}" autocomplete="off" enterkeyhint="search"
            placeholder="{{ t('trakt.titles.search.placeholder') }}" class="search-input">
   </div>

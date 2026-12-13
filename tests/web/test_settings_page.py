@@ -661,3 +661,14 @@ def test_no_oversized_radii_in_templates() -> None:
     for path in root.rglob("*.html"):
         text = path.read_text()
         assert "rounded-2xl" not in text and "rounded-xl" not in text, path
+
+
+def test_settings_language_buttons_have_accessible_names(seeded: TestClient) -> None:
+    body = seeded.get("/settings").text
+    for code, name in (("en", "English"), ("it", "Italiano")):
+        assert re.search(
+            rf'<button[^>]*name="lang" value="{code}" lang="{code}"[^>]*aria-label="{name}"', body
+        )
+    seeded.cookies.set("lang", "it")
+    body = seeded.get("/settings").text
+    assert 'aria-label="English"' in body and 'aria-label="Italiano"' in body

@@ -16,6 +16,8 @@
   "theme.light": "Chiaro",
   "theme.dark": "Scuro",
   "theme.switch": "Tema: {current}. Passa a {next}",
+  "lang.name.en": "English",
+  "lang.name.it": "Italiano",
   "lang.label": "Lingua",
   "lang.switch": "Switch to English",
   "errors.title": "Alcune sorgenti non si sono aggiornate",

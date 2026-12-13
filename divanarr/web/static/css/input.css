@@ -54,9 +54,6 @@
   .pb-nav {
     padding-bottom: calc(5rem + env(safe-area-inset-bottom));
   }
-  .tint-accent {
-    background-color: color-mix(in srgb, var(--accent) 16%, transparent);
-  }
 
   .skip-link {
     @apply fixed left-3 top-3 z-50 -translate-y-24 rounded-md bg-accent px-4 py-3 font-semibold text-accent-text transition-transform focus:translate-y-0;
@@ -150,7 +147,7 @@
     @apply bg-accent text-accent-text hover:text-accent-text;
   }
   .segment-count {
-    @apply font-mono text-[11px] font-medium tabular-nums opacity-80;
+    @apply font-mono text-[11px] font-medium tabular-nums;
   }
 
   .poster-grid {
@@ -299,7 +296,7 @@
     @apply rounded-md border border-border bg-surface p-4;
   }
   .card-title {
-    @apply text-lg font-semibold tracking-tight;
+    @apply text-lg;
   }
   .text-input {
     @apply h-11 rounded-md border border-border bg-bg px-3 text-base text-text;

@@ -329,3 +329,10 @@ def test_trakt_empty_state_uses_illustration(client: TestClient, tclient: TestCl
     assert 'data-illustration="tv"' in client.get("/trakt").text  # not configured
     tclient.cookies.set("lang", "en")
     assert 'data-illustration="tv"' in tclient.get("/trakt").text  # configured, no accounts
+
+
+def test_recent_empty_state_uses_tv_illustration(tclient: TestClient) -> None:
+    body = tclient.get("/trakt").text
+    recent = body.split('id="recent-title"', 1)[1]
+    assert 'data-illustration="tv"' in recent.split("</section>", 1)[0]
+    assert "empty-icon" not in body

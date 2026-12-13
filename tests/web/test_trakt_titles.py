@@ -386,3 +386,17 @@ def test_receives_count_ignores_switch(tclient: TestClient) -> None:
     assert on == off
     # 4 movies are received by default, 3 of them missing from the library
     assert "4 titles" in on  # the 4 movies; the shows default to block
+
+
+def test_show_title_shows_default_block_hint(tclient: TestClient) -> None:
+    _seed(tclient)
+    _account(tclient, "carol")
+    page = tclient.get("/trakt/titles?q=some").text
+    assert "Some Show" in page
+    assert page.count("Default: block") == 1
+
+
+def test_search_icon_offset_matches_other_search_boxes(tclient: TestClient) -> None:
+    page = tclient.get("/trakt/titles").text
+    assert "left-3.5" not in page
+    assert "absolute left-3 top-1/2" in page

@@ -3,7 +3,7 @@
 {% block title %}{{ a.username }} · {{ t('trakt.title') }} · {{ t('app.title') }}{% endblock %}
 {% block content %}
 <a href="/trakt" class="back-link">{{ icon("back", "h-4 w-4") }}{{ t('trakt.account.back') }}</a>
-<h1 class="mt-1 min-w-0 break-words text-2xl font-semibold tracking-tight sm:text-3xl">{{ a.username }}</h1>
+<h1 class="mt-1 min-w-0 break-words text-2xl sm:text-3xl">{{ a.username }}</h1>
 
 <section class="card mt-4" aria-labelledby="receives-title">
   <h2 id="receives-title" class="card-title">{{ t('trakt.account.receives') }}</h2>
@@ -18,7 +18,7 @@
 {%- endif %}
 
 <section class="mt-8" aria-labelledby="runs-title">
-  <h2 id="runs-title" class="text-lg font-semibold tracking-tight">{{ t('trakt.account.runs') }}</h2>
+  <h2 id="runs-title" class="text-lg">{{ t('trakt.account.runs') }}</h2>
   {%- if runs %}
   <ul class="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
     {%- for r in runs %}

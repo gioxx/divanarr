@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -70,8 +71,24 @@ async def poster(request: Request, r: str | None = None) -> Response:
     return Response(content, media_type=media_type, headers=headers)
 
 
+def _same_origin_path(request: Request) -> str:
+    """Path+query of a Referer on this host; anything else falls back to /all."""
+    parts = urlsplit(request.headers.get("referer", ""))
+    path = parts.path
+    if (
+        parts.scheme in ("http", "https")
+        and parts.netloc == request.headers.get("host")
+        and path.startswith("/")
+        and not path.startswith("//")
+        and "\\" not in path
+    ):
+        return path + (f"?{parts.query}" if parts.query else "")
+    return "/all"
+
+
 @router.post("/prefs")
 def prefs(
+    request: Request,
     theme: str | None = Form(None),
     lang: str | None = Form(None),
 ) -> Response:
@@ -83,7 +100,10 @@ def prefs(
     valid = {"theme": THEMES, "lang": i18n.LANGS}
     if not updates or any(value not in valid[key] for key, value in updates.items()):
         return JSONResponse({"detail": "invalid preference"}, status_code=400)
-    response = Response(status_code=204, headers={"HX-Refresh": "true"})
+    if is_htmx(request):
+        response = Response(status_code=204, headers={"HX-Refresh": "true"})
+    else:
+        response = RedirectResponse(_same_origin_path(request), status_code=303)
     for key, value in updates.items():
         response.set_cookie(key, value, max_age=COOKIE_MAX_AGE, samesite="lax", httponly=True)
     return response

@@ -55,7 +55,9 @@ def test_shell_has_css_nav_and_skip_link(client: TestClient) -> None:
 
 
 def test_prefs_sets_cookies(client: TestClient) -> None:
-    response = client.post("/prefs", data={"theme": "dark", "lang": "it"})
+    response = client.post(
+        "/prefs", data={"theme": "dark", "lang": "it"}, headers={"HX-Request": "true"}
+    )
     assert response.status_code == 204
     assert response.headers["hx-refresh"] == "true"
     cookies = response.headers.get_list("set-cookie")
@@ -234,3 +236,63 @@ def test_status_chip_label_is_in_dom_and_sr_only(client: TestClient) -> None:
 def test_home_link_has_app_title_aria_label(client: TestClient) -> None:
     body = client.get("/_shell").text
     assert re.search(r'<a href="/all"[^>]*aria-label="Divanarr"', body)
+
+
+def _prefs_plain(client: TestClient, headers: dict[str, str] | None = None):
+    return client.post(
+        "/prefs", data={"theme": "light", "lang": "it"}, headers=headers or {},
+        follow_redirects=False,
+    )
+
+
+def test_prefs_without_js_redirects_to_same_host_referer_path(client: TestClient) -> None:
+    response = _prefs_plain(client, {"Referer": "http://testserver/trakt/titles?q=a&p=2#x"})
+    assert response.status_code == 303
+    assert response.headers["location"] == "/trakt/titles?q=a&p=2"
+    cookies = response.headers.get_list("set-cookie")
+    assert any(c.startswith("theme=light;") for c in cookies)
+    assert any(c.startswith("lang=it;") for c in cookies)
+
+
+def test_prefs_without_js_never_redirects_off_host(client: TestClient) -> None:
+    for referer in (None, "https://evil.example.local/steal", "http://testserver.evil.local/x",
+                    "//evil.example.local/x", "garbage", "http://testserver:99/x"):
+        headers = {"Referer": referer} if referer else {}
+        response = _prefs_plain(client, headers)
+        assert response.status_code == 303, referer
+        assert response.headers["location"] == "/all", referer
+        assert any(c.startswith("theme=light;") for c in response.headers.get_list("set-cookie"))
+
+
+def test_prefs_htmx_still_204_with_refresh(client: TestClient) -> None:
+    response = client.post("/prefs", data={"theme": "dark"},
+                           headers={"HX-Request": "true", "Referer": "http://testserver/all"})
+    assert response.status_code == 204
+    assert response.headers["hx-refresh"] == "true"
+    assert "location" not in response.headers
+
+
+def test_no_opacity_on_text_component_rules() -> None:
+    css = (Path(__file__).parent.parent.parent / "divanarr" / "web" / "static" / "css"
+           / "input.css").read_text()
+    seg = re.search(r"\.segment-count\s*\{([^}]*)\}", css).group(1)
+    assert "opacity-" not in seg
+    for selector, body in re.findall(r"([^{}]+)\{([^}]*)\}", css):
+        if re.search(r"\btext-(muted|text|accent-text)\b", body):
+            assert not re.search(r"(?<![:\w-])opacity-\d", body), selector.strip()
+
+
+def test_no_h1_is_semibold() -> None:
+    templates = Path(__file__).parent.parent.parent / "divanarr" / "web" / "templates"
+    for path in templates.rglob("*.html"):
+        for tag in re.findall(r"<h1\b[^>]*>", path.read_text()):
+            assert "font-semibold" not in tag, f"{path.name}: {tag}"
+            assert "tracking-tight" not in tag, f"{path.name}: {tag}"
+
+
+def test_no_dead_empty_icon_or_tint_accent_or_more_icon() -> None:
+    root = Path(__file__).parent.parent.parent / "divanarr" / "web"
+    blob = "".join(p.read_text() for p in list(root.rglob("*.html")) + [root / "static/css/input.css"])
+    assert "empty-icon" not in blob
+    assert "tint-accent" not in blob
+    assert 'name == "more"' not in blob

@@ -6,7 +6,7 @@
 {% block title %}{{ t('trakt.title') }} · {{ t('app.title') }}{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between gap-3">
-  <h1 class="min-w-0 text-2xl font-semibold tracking-tight sm:text-3xl">{{ t('trakt.title') }}</h1>
+  <h1 class="min-w-0 text-2xl sm:text-3xl">{{ t('trakt.title') }}</h1>
   {%- if configured %}
   <button type="button" class="people-chip" data-dialog-open="people-sheet"
           aria-haspopup="dialog" aria-label="{{ t('trakt.people.button', n=monitored_count) }}"
@@ -25,7 +25,7 @@
 {%- else %}
 <section class="mt-4" aria-labelledby="accounts-title">
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <h2 id="accounts-title" class="text-lg font-semibold tracking-tight">{{ t('trakt.accounts.title') }}</h2>
+    <h2 id="accounts-title" class="text-lg">{{ t('trakt.accounts.title') }}</h2>
     <div class="flex gap-2">
       {%- if accounts %}
       <form method="post" action="/trakt/sync" class="flex">
@@ -56,7 +56,7 @@
 </section>
 
 <section class="mt-8" aria-labelledby="recent-title">
-  <h2 id="recent-title" class="text-lg font-semibold tracking-tight">{{ t('trakt.recent.title') }}</h2>
+  <h2 id="recent-title" class="text-lg">{{ t('trakt.recent.title') }}</h2>
   {%- if recent %}
   <ul class="history-list mt-3">
     {%- for r in recent %}
@@ -76,7 +76,7 @@
   </ul>
   {%- else %}
   <div class="empty-state mt-3">
-    <span class="empty-icon">{{ icon("history", "h-7 w-7") }}</span>
+    {{ illustration("tv", "h-14 w-14") }}
     <p>{{ t('trakt.recent.empty') }}</p>
   </div>
   {%- endif %}
