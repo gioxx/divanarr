@@ -26,7 +26,7 @@ License: SIL Open Font License, Version 1.1, a copy of which is in
 
 htmx
 ----
-Files: divanarr/web/static/js/htmx.min.js (htmx 2.0.4, unmodified)
+Files: divanarr/web/static/js/htmx.min.js (htmx 2.0.11, unmodified)
 Source: https://htmx.org, https://github.com/bigskysoftware/htmx
 Copyright (c) 2020, Big Sky Software
 License: Zero-Clause BSD (0BSD)
