@@ -838,3 +838,19 @@ def test_send_targets_skip_a_mirror_the_plan_absorbs() -> None:
                    origin="baseline", watched_at=old)
     assert plan_account(account(), [], plays, SOURCES, {}, [fresh], WINDOW, NOW, "auto").send == []
     assert not _follow(plays, {}, [fresh])(again)
+
+
+def test_send_targets_skip_a_title_excluded_in_the_backlog_preview() -> None:
+    """A backlog exclusion is recorded as an origin="backlog" row but never sent: no tag."""
+    old = BASELINE - timedelta(days=10)
+    plays = [play("p1", stopped=old)]
+    [cand] = plan_account(account(), [], plays, SOURCES, {}, [], WINDOW, NOW, "backlog").send
+    assert (cand.ledger_id, cand.watched_at) == (None, old)
+    # sync.send_backlog records the excluded title with the EXCLUDED marker, sends nothing.
+    excluded = ledger(7, {**cand.counts, planner.EXCLUDED: 1}, NOW - timedelta(hours=1),
+                      origin="backlog", watched_at=old)
+    assert plan_account(account(), [], plays, SOURCES, {}, [excluded], WINDOW, NOW, "auto").send == []
+    assert not _follow(plays, {}, [excluded])(old)
+    # A row the backlog really sent keeps its tag.
+    sent = ledger(7, dict(cand.counts), NOW - timedelta(hours=1), origin="backlog", watched_at=old)
+    assert _follow(plays, {}, [sent])(old)

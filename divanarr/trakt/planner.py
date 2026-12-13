@@ -440,7 +440,8 @@ class SendTargets:
         number), or when the rule, else the account default, blocks it. Otherwise true
         when the title's first send is dated on or after the baseline. For a followed
         account it is also true when the watch, dated `when`, is a send of the account's
-        current auto plan or a send its ledger records (a rewatch of a held title).
+        current auto plan or a send its ledger records (a rewatch of a held title);
+        a backlog exclusion, recorded but never sent, does not count.
         """
         if not account.enabled:
             return False
@@ -459,7 +460,11 @@ class SendTargets:
         if (gkey, when) in followed.sends:
             return True
         entries = _matches(followed.ledger, kind, self._grouping.tokens(gkey), season, episode)
-        return any(e.origin != "baseline" and e.watched_at == when for e in entries)
+        # A backlog exclusion is recorded but was never sent.
+        return any(
+            e.origin != "baseline" and EXCLUDED not in e.counts and e.watched_at == when
+            for e in entries
+        )
 
 
 def plan_account(
