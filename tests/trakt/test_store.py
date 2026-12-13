@@ -295,3 +295,15 @@ def test_set_default_back_and_forth_keeps_pins_and_new_titles_follow(store: Trak
     assert acc is not None and acc.defaults.movie is True
     assert receives("movie", old.tokens, store.rules(a), acc.defaults) is True
     assert receives("movie", later.tokens, store.rules(a), acc.defaults) is False
+
+
+def test_set_default_unknown_account_raises_lookup_error(store: TraktStore) -> None:
+    with pytest.raises(LookupError):
+        store.set_default(999, "movie", False, [_title("movie", "m1", "movie|tmdb:9")])
+
+
+def test_set_default_invalid_kind_raises_value_error(store: TraktStore) -> None:
+    a = store.add_account("alice", tokens(), BASELINE)
+    with pytest.raises(ValueError):
+        store.set_default(a, "episode", True, [])  # type: ignore[arg-type]
+    assert store.get_account(a).defaults.show is False  # type: ignore[union-attr]

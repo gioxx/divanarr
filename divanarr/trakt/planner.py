@@ -40,7 +40,11 @@ class Defaults:
 
     def for_kind(self, kind: str) -> bool:
         """`kind` is a rule namespace ("movie"/"show") or a media kind ("episode")."""
-        return self.movie if kind == "movie" else self.show
+        if kind == "movie":
+            return self.movie
+        if kind in ("show", "episode"):
+            return self.show
+        raise ValueError(f"unknown kind: {kind!r}")
 
 
 # The defaults of a new account, and of every account before migration 4.

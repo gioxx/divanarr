@@ -727,3 +727,11 @@ def test_plan_sends_an_unruled_episode_when_the_show_default_is_send():
     acct = replace(account(), default_show_send=True)
     sent = plan_account(acct, facts, [], SOURCES, {}, [], WINDOW, NOW, "auto")
     assert [c.kind for c in sent.send] == ["episode"]
+
+
+def test_defaults_for_kind_accepts_only_known_kinds() -> None:
+    d = planner.Defaults(movie=True, show=False)
+    assert (d.for_kind("movie"), d.for_kind("show"), d.for_kind("episode")) == (True, False, False)
+    for bad in ("", "series", "Movie", "bogus"):
+        with pytest.raises(ValueError):
+            d.for_kind(bad)

@@ -193,6 +193,10 @@
       {%- endif %}
     </section>
 
+    {%- if trakt_accounts %}
+    {% include "partials/trakt_defaults.html" %}
+    {%- endif %}
+
     <section class="card" aria-labelledby="diag-title">
       <h2 id="diag-title" class="card-title">{{ t('settings.diag.title') }}</h2>
       <p class="mt-1 text-sm text-muted">{{ t('settings.diag.hint') }}</p>

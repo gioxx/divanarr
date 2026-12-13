@@ -26,6 +26,8 @@ from divanarr.catalog import build_catalog
 from divanarr.db import SCHEMA_VERSION, Repo, connect, migrate
 from divanarr.people import MAX_NAME_LENGTH, PeopleService
 from divanarr.trakt.importer import ImportSummary, TraktImportError, import_old_backup
+from divanarr.trakt.sync import source_data
+from divanarr.trakt.titles import list_titles
 from divanarr.web.deps import (
     HIDE_MISSING_KEY,
     hide_missing,
@@ -90,6 +92,12 @@ def _trakt_row(state) -> dict | None:
     }
 
 
+def _trakt_accounts(state) -> list:
+    """The accounts the Trakt defaults card lists; empty when Trakt is not configured."""
+    store = getattr(state, "trakt_store", None)
+    return [] if store is None else store.list_accounts()
+
+
 def _page(
     request: Request,
     *,
@@ -119,6 +127,7 @@ def _page(
         error=error,
         imported=imported,
         trakt=_trakt_row(state),
+        trakt_accounts=_trakt_accounts(state),
         hide_missing=hide_missing(request),
         library={name: count for name, (_, count) in state.repo.library_sources().items()},
         library_names=library_source_names(request.app),
@@ -181,6 +190,41 @@ def move_account(
 @router.post("/settings/library", response_model=None)
 def set_library(request: Request, hide_missing: Annotated[str, Form()] = "") -> Response:
     request.app.state.repo.kv_set(HIDE_MISSING_KEY, hide_missing == "1")
+    return RedirectResponse("/settings", status_code=303)
+
+
+TRAKT_DEFAULT_KINDS = ("movie", "show")
+TRAKT_DEFAULT_SEND = {"1": True, "0": False}
+
+
+@router.post("/settings/trakt-defaults", response_model=None)
+def set_trakt_default(
+    request: Request,
+    account_id: Annotated[str, Form()] = "",
+    kind: Annotated[str, Form()] = "",
+    send: Annotated[str, Form()] = "",
+) -> Response:
+    """Set one account's default for movies or shows; titles known today keep their outcome."""
+    state = request.app.state
+    store = state.trakt_store
+    if store is None:
+        return Response("Trakt is not configured", status_code=404)
+    if (
+        kind not in TRAKT_DEFAULT_KINDS
+        or send not in TRAKT_DEFAULT_SEND
+        or not (account_id.isascii() and account_id.isdecimal())
+    ):
+        return Response("invalid default", status_code=400)
+    # Every known title, not only those in the library, so each keeps its outcome.
+    known = list_titles(*source_data(state.repo, store, state.people))
+    try:
+        store.set_default(int(account_id), kind, TRAKT_DEFAULT_SEND[send], known)
+    except LookupError:
+        return Response("unknown account", status_code=404)
+    if is_htmx(request):
+        return render(
+            request, "partials/trakt_defaults.html", trakt_accounts=store.list_accounts()
+        )
     return RedirectResponse("/settings", status_code=303)
 
 

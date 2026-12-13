@@ -1,0 +1,38 @@
+{#- Settings card: each Trakt account's default for titles with no rule of their own.
+    Context: trakt_accounts (non-empty). A tap posts one account, one kind and the chosen value;
+    the response swaps this card. -#}
+<section id="trakt-defaults" class="card" aria-labelledby="trakt-defaults-title">
+  <h2 id="trakt-defaults-title" class="card-title">{{ t('settings.trakt_defaults.title') }}</h2>
+  <p class="mt-1 text-sm text-muted">{{ t('settings.trakt_defaults.hint') }}</p>
+  <table class="defaults-table">
+    <thead>
+      <tr>
+        <th scope="col">{{ t('settings.trakt_defaults.account') }}</th>
+        <th scope="col">{{ t('settings.trakt_defaults.movie') }}</th>
+        <th scope="col">{{ t('settings.trakt_defaults.show') }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {%- for a in trakt_accounts %}
+      <tr>
+        <th scope="row" title="{{ a.username }}">{{ a.username }}</th>
+        {%- for kind in ('movie', 'show') %}
+        {%- set sends = a.defaults.movie if kind == 'movie' else a.defaults.show %}
+        <td>
+          <span class="defaults-label" aria-hidden="true">{{ t('settings.trakt_defaults.' ~ kind) }}</span>
+          <form method="post" action="/settings/trakt-defaults" hx-post="/settings/trakt-defaults" hx-target="#trakt-defaults" hx-swap="outerHTML">
+            <input type="hidden" name="account_id" value="{{ a.id }}">
+            <input type="hidden" name="kind" value="{{ kind }}">
+            <div class="segmented" role="group" aria-label="{{ t('settings.trakt_defaults.group_' ~ kind, username=a.username) }}">
+              {%- for value, state in (('1', 'send'), ('0', 'block')) %}
+              <button type="submit" id="trakt-default-{{ a.id }}-{{ kind }}-{{ state }}" name="send" value="{{ value }}" class="segment" data-state="{{ state }}" aria-pressed="{{ 'true' if sends == (value == '1') else 'false' }}">{{ t('trakt.rule.seg.' ~ state) }}</button>
+              {%- endfor %}
+            </div>
+          </form>
+        </td>
+        {%- endfor %}
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+</section>

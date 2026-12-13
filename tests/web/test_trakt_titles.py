@@ -168,15 +168,15 @@ def test_rule_control_sets_explicit_state_and_swaps_row(tclient: TestClient) -> 
     key = ("movie", "movie|tmdb:603")
     sent = post("send")
     assert store.rules(carol) == {key: True}
-    assert _pressed(sent) == ["send", "default"]  # carol sends, dave is untouched
+    assert _pressed(sent) == ["send", "send"]  # carol sends, dave follows his movie default
     post("send")  # no cycling
     assert store.rules(carol) == {key: True}
     blocked = post("block")
     assert store.rules(carol) == {key: False}
-    assert _pressed(blocked) == ["block", "default"]
-    cleared = post("default")
+    assert _pressed(blocked) == ["block", "send"]
+    cleared = post("default")  # the route still clears a rule, though the UI no longer offers it
     assert store.rules(carol) == {}
-    assert _pressed(cleared) == ["default", "default"]
+    assert _pressed(cleared) == ["send", "send"]
 
 
 def test_rule_control_markup(tclient: TestClient) -> None:
@@ -187,16 +187,14 @@ def test_rule_control_markup(tclient: TestClient) -> None:
     for name in ("carol", "dave"):
         assert re.search(rf'role="group" aria-label="[^"]*{name}[^"]*"', page)
     buttons = re.findall(r'<button type="submit" name="state" value="(\w+)"', page)
-    assert buttons == ["default", "send", "block"] * 2
-    assert page.count('aria-pressed="true"') == 2  # one per account
-    assert page.count("Default: send") == 2
+    assert buttons == ["send", "block"] * 2  # no "default" segment anymore
+    assert _pressed(page) == ["send", "send"]  # one per account: the movie default
+    assert "Default:" not in page and 'value="default"' not in page
     tclient.post("/trakt/rules", data={"account_id": carol, "kind": "movie",
                                        "title_id": "movie|tmdb:603", "state": "block"}, headers=HX)
     page = tclient.get("/trakt/titles?q=matrix").text
-    assert page.count("Default: send") == 1  # only dave is still on default
+    assert _pressed(page) == ["block", "send"]
     assert "Activate to change the rule" not in page
-    hint = re.search(r'<span class="([^"]*)">Default: send', page).group(1)
-    assert "font-mono" not in hint and "mono-meta" not in hint
 
 
 def test_rule_missing_or_invalid_state_is_400(tclient: TestClient) -> None:
@@ -388,12 +386,31 @@ def test_receives_count_ignores_switch(tclient: TestClient) -> None:
     assert "4 titles" in on  # the 4 movies; the shows default to block
 
 
-def test_show_title_shows_default_block_hint(tclient: TestClient) -> None:
+def test_rule_row_without_a_rule_shows_the_account_default(tclient: TestClient) -> None:
     _seed(tclient)
-    _account(tclient, "carol")
+    store = tclient.app.state.trakt_store
+    carol = _account(tclient, "carol")
     page = tclient.get("/trakt/titles?q=some").text
     assert "Some Show" in page
-    assert page.count("Default: block") == 1
+    assert _pressed(page) == ["block"]  # shows default to Block
+    store.set_default(carol, "show", True, [])  # nothing known to pin here
+    assert _pressed(tclient.get("/trakt/titles?q=some").text) == ["send"]
+    assert store.rules(carol) == {}  # the row only shows the default, it stores nothing
+
+
+def test_tapping_block_on_a_defaulted_send_title_stores_an_explicit_block(
+    tclient: TestClient,
+) -> None:
+    _seed(tclient)
+    store = tclient.app.state.trakt_store
+    carol = _account(tclient, "carol")
+    assert store.rules(carol) == {}
+    resp = tclient.post("/trakt/rules", data={"account_id": carol, "kind": "movie",
+                                              "title_id": "movie|tmdb:603", "state": "block"},
+                        headers=HX)
+    assert resp.status_code == 200
+    assert store.rules(carol) == {("movie", "movie|tmdb:603"): False}
+    assert _pressed(resp.text) == ["block"]
 
 
 def test_search_icon_offset_matches_other_search_boxes(tclient: TestClient) -> None:

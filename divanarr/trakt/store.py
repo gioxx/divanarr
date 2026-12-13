@@ -201,7 +201,10 @@ class TraktStore:
         for the account gets one with the old default, in the same transaction, so
         only titles that appear later follow the new default.
         """
-        column = {"movie": "default_movie_send", "show": "default_show_send"}[kind]
+        columns = {"movie": "default_movie_send", "show": "default_show_send"}
+        if kind not in columns:
+            raise ValueError(f"unknown kind: {kind!r}")
+        column = columns[kind]
         with self._repo.transaction():
             row = self._conn.execute(
                 f"SELECT {column} FROM trakt_accounts WHERE id = ?", (account_id,)

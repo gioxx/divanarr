@@ -452,8 +452,33 @@
   .segment[data-state="block"][aria-pressed="true"] {
     @apply bg-danger text-danger-text hover:text-danger-text;
   }
-  .segment[data-state="default"][aria-pressed="true"] {
-    @apply bg-surface-2 text-text ring-1 ring-inset ring-border hover:text-text;
+  /* Settings: Trakt defaults. Below sm each account is a block: name on top, then the two controls. */
+  .defaults-table {
+    @apply mt-3 w-full border-collapse text-sm;
+  }
+  .defaults-table thead {
+    @apply sr-only sm:not-sr-only sm:table-header-group;
+  }
+  .defaults-table thead th {
+    @apply pb-2 text-left text-xs font-semibold uppercase tracking-wide text-muted sm:pl-3 sm:first:pl-0;
+  }
+  .defaults-table tbody tr {
+    @apply grid grid-cols-2 gap-x-2 gap-y-1.5 border-t border-border py-3 sm:table-row sm:py-0;
+  }
+  .defaults-table tbody th {
+    @apply col-span-2 min-w-0 truncate text-left font-mono text-sm font-medium sm:w-full sm:max-w-0 sm:py-3;
+  }
+  .defaults-table tbody td {
+    @apply min-w-0 align-middle sm:w-px sm:whitespace-nowrap sm:py-3 sm:pl-3;
+  }
+  .defaults-label {
+    @apply mb-1 block text-xs text-muted sm:hidden;
+  }
+  .defaults-table .segmented {
+    @apply flex w-full sm:inline-flex sm:w-auto;
+  }
+  .defaults-table .segment {
+    @apply flex-1;
   }
   .filter-toggle {
     @apply absolute right-0 top-0.5 flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-md border border-border bg-surface text-text;
