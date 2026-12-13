@@ -41,7 +41,7 @@
   <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
   {#- Strict CSP: no injected indicator <style>, no eval, no scripts in swapped HTML. #}
   <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false}'>
-  <script src="/static/js/htmx.min.js" defer></script>
+  <script src="/static/js/htmx.min.js?v={{ version }}" defer></script>
   <script src="/static/js/app.js?v={{ version }}" defer></script>
 </head>
 <body class="min-h-dvh">

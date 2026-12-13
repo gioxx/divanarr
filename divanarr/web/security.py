@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from starlette.datastructures import MutableHeaders
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 # Every asset is served from /static and posters from /poster, so nothing needs
@@ -30,11 +32,26 @@ SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
     ("Referrer-Policy", "same-origin"),
     ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), interest-cohort=()"),
     ("Cross-Origin-Opener-Policy", "same-origin"),
+    ("Cross-Origin-Resource-Policy", "same-origin"),
 )
+
+# Pages and HTMX partials are per-user and live; /static and /poster set their own.
+DEFAULT_CACHE_CONTROL = "no-store"
+
+
+async def server_error_handler(request: Request, exc: Exception) -> PlainTextResponse:
+    """Generic 500 carrying the security headers.
+
+    Starlette's ServerErrorMiddleware sits outside user middleware, so without this
+    an unhandled exception would reach the browser without them.
+    """
+    headers = dict(SECURITY_HEADERS)
+    headers["Cache-Control"] = DEFAULT_CACHE_CONTROL
+    return PlainTextResponse("Internal Server Error", status_code=500, headers=headers)
 
 
 class SecurityHeadersMiddleware:
-    """Add `SECURITY_HEADERS` to each response, keeping any a route already set."""
+    """Add `SECURITY_HEADERS` (and no-store caching) to each response, keeping any a route set."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -50,6 +67,8 @@ class SecurityHeadersMiddleware:
                 for name, value in SECURITY_HEADERS:
                     if name not in headers:
                         headers[name] = value
+                if "Cache-Control" not in headers:
+                    headers["Cache-Control"] = DEFAULT_CACHE_CONTROL
             await send(message)
 
         await self.app(scope, receive, send_with_headers)

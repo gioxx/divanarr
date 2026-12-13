@@ -26,7 +26,7 @@ from divanarr.trakt.sync import TraktSyncer
 from divanarr.web import routes_all, routes_history, routes_misc, routes_settings, routes_trakt
 from divanarr.web.deps import rebuild_catalog
 from divanarr.web.origin import SameOriginMiddleware
-from divanarr.web.security import SecurityHeadersMiddleware
+from divanarr.web.security import SecurityHeadersMiddleware, server_error_handler
 
 logger = logging.getLogger("divanarr.web")
 STATIC_DIR = Path(__file__).parent / "static"
@@ -152,6 +152,7 @@ def create_app(
     app.add_middleware(SameOriginMiddleware)
     # Added last so it wraps everything, the 403s of SameOriginMiddleware included.
     app.add_middleware(SecurityHeadersMiddleware)
+    app.add_exception_handler(Exception, server_error_handler)
     app.mount("/static", CachedStaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(routes_misc.router)
     app.include_router(routes_all.router)

@@ -5,7 +5,11 @@ from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 from fastapi.testclient import TestClient
 
-from divanarr.web.security import SECURITY_HEADERS, SecurityHeadersMiddleware
+from divanarr.web.security import (
+    SECURITY_HEADERS,
+    SecurityHeadersMiddleware,
+    server_error_handler,
+)
 
 _WEB = Path(__file__).parent.parent.parent / "divanarr" / "web"
 
@@ -21,6 +25,7 @@ EXPECTED = {
     "referrer-policy": "same-origin",
     "permissions-policy": "camera=(), microphone=(), geolocation=(), interest-cohort=()",
     "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-origin",
 }
 
 
@@ -81,6 +86,62 @@ def test_headers_already_set_by_a_route_are_kept() -> None:
     assert response.headers.get_list("x-frame-options") == ["SAMEORIGIN"]
     assert response.headers.get_list("referrer-policy") == ["no-referrer"]
     assert response.headers["content-security-policy"] == CSP
+
+
+def test_unhandled_exception_returns_generic_500_with_security_headers() -> None:
+    app = FastAPI()
+    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_exception_handler(Exception, server_error_handler)
+
+    @app.get("/boom")
+    def boom():
+        raise RuntimeError("secret internal detail")
+
+    response = TestClient(app, raise_server_exceptions=False).get("/boom")
+    assert response.status_code == 500
+    assert response.text == "Internal Server Error"
+    assert "secret" not in response.text
+    assert response.headers["content-type"].startswith("text/plain")
+    assert response.headers["cache-control"] == "no-store"
+    _assert_security_headers(response)
+
+
+def test_real_app_registers_the_500_handler(client: TestClient) -> None:
+    assert Exception in client.app.exception_handlers
+
+
+def test_pages_are_not_cached_but_static_and_posters_keep_their_policy(
+    client: TestClient, monkeypatch
+) -> None:
+    assert client.get("/all").headers["cache-control"] == "no-store"
+    assert client.get("/does-not-exist").headers["cache-control"] == "no-store"
+    assert client.get("/static/js/app.js").headers["cache-control"] == "public, max-age=604800"
+
+    async def fake_get(ref: str) -> tuple[bytes, str]:
+        return b"png", "image/png"
+
+    monkeypatch.setattr(client.app.state.posters, "get", fake_get)
+    poster = client.get("/poster", params={"r": "plex:/library/metadata/1/thumb/2"})
+    assert poster.headers["cache-control"] == "public, max-age=86400"
+
+
+def test_existing_cache_control_is_not_overridden() -> None:
+    app = FastAPI()
+    app.add_middleware(SecurityHeadersMiddleware)
+
+    @app.get("/x")
+    def x():
+        return PlainTextResponse("ok", headers={"Cache-Control": "max-age=5"})
+
+    assert TestClient(app).get("/x").headers.get_list("cache-control") == ["max-age=5"]
+
+
+def test_scripts_are_versioned(client: TestClient) -> None:
+    body = client.get("/_shell").text
+    assert re.search(r'src="/static/js/htmx\.min\.js\?v=[^"]+"', body)
+    assert re.search(r'src="/static/js/app\.js\?v=[^"]+"', body)
+    system = client.get("/_shell").text
+    assert "theme.js?v=" in system or "theme.js" not in system
 
 
 def test_static_assets_are_cached_for_a_week(client: TestClient) -> None:
