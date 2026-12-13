@@ -438,3 +438,14 @@ def test_user_links_do_not_count_as_external_assets(client: TestClient) -> None:
     html = client.get("/_shell").text
     assert re.search(r'href="http://sonarr\.example\.local', html)
     test_no_external_asset_urls(client)
+
+
+def test_switch_thumb_is_centred_in_its_track() -> None:
+    from pathlib import Path
+
+    css = (Path(__file__).parents[2] / "divanarr/web/static/css/input.css").read_text()
+    switch_css = css[css.index("  .switch {"):css.index("  .user-code {")]
+    # Track 48x28 with a 1px border leaves 46x26 inside; thumb 22px at 2px gives 2px gaps.
+    assert "h-7 w-12" in switch_css and "border border-border" in switch_css
+    assert "left-0.5 top-0.5 h-[22px] w-[22px]" in switch_css
+    assert "translateX(20px)" in switch_css

@@ -597,15 +597,16 @@
   .switch-track {
     @apply relative block h-7 w-12 rounded-md border border-border bg-surface-2 transition-colors;
   }
+  /* Track inner box is 46x26 (48x28 minus the 1px border): a 22px thumb at 2px leaves 2px on every side. */
   .switch-thumb {
-    @apply absolute left-0.5 top-0.5 h-5 w-5 rounded-sm bg-muted transition-transform;
+    @apply absolute left-0.5 top-0.5 h-[22px] w-[22px] rounded-sm bg-muted transition-transform;
   }
   .switch[aria-checked="true"] .switch-track {
     @apply border-accent bg-accent;
   }
   .switch[aria-checked="true"] .switch-thumb {
     @apply bg-accent-text;
-    transform: translateX(1.25rem);
+    transform: translateX(20px);
   }
   .user-code {
     @apply select-all break-all text-center font-mono text-3xl font-bold tracking-widest sm:text-4xl;
