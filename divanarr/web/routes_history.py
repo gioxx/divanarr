@@ -48,7 +48,8 @@ def history_page(
     q = q.strip()
     current = _person_or_404(request, person) if person else (people[0] if people else None)
 
-    all_items = state.catalog.history(current.id, in_library_only=hide_missing(request)) if current else []
+    hide = hide_missing(request)
+    all_items = state.catalog.history(current.id, in_library_only=hide) if current else []
     items = [i for i in all_items if kind == "all" or i.kind == kind]
     needle = fold(q)
     if needle:
