@@ -87,7 +87,8 @@ def test_account_page_shows_runs_and_skipped_reasons(tclient: TestClient) -> Non
     store.record_run(acc, False, 0, 0, "[]", "auth:401")
     body = tclient.get(f"/trakt/{acc}").text
     assert "carol" in body
-    assert re.search(r'<td class="num">3</td>\s*<td class="num">5</td>\s*<td class="num">4</td>', body)
+    assert re.search(r'<td class="num">3</td>\s*<td class="num">5</td>\s*<td class="num">\s*<details', body)
+    assert re.search(r'<span class="tabular-nums">4</span>', body)
     assert "auth:401" in body
     assert "Zodiac" in body and "Alien" in body and "Mystery" in body
     assert "&lt;b&gt;Tricky&lt;/b&gt;" in body and "<b>Tricky</b>" not in body
@@ -422,8 +423,92 @@ def test_runs_render_as_data_table(tclient: TestClient) -> None:
     store.record_run(acc, True, 3, 7, "[]", None)
     store.record_run(acc, False, 0, 0, "[]", "boom")
     body = tclient.get(f"/trakt/{acc}").text
-    table = body[body.index('<table class="data-table">'):body.index("</table>")]
+    table = body[body.index('<table class="data-table'):body.index("</table>")]
     assert table.count('<th scope="col"') == 5
     assert table.count('data-run="') == 2
     assert re.search(r'<td class="num">3</td>\s*<td class="num">7</td>', table)
-    assert "boom" in table  # the error sits in the failed run's detail row
+    assert "boom" in table  # the error sits in the failed run's Result popover
+
+
+def _run_row(body: str, run_id: int) -> str:
+    start = body.index(f'data-run="{run_id}"')
+    return body[start:body.index("</tbody>", start)]
+
+
+def _runs(client: TestClient, acc: int) -> list[int]:
+    return [r["id"] for r in client.app.state.trakt_store.last_runs(acc, 10)]
+
+
+def test_runs_table_has_no_detail_rows(tclient: TestClient) -> None:
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)
+    store.record_run(acc, True, 1, 0, json.dumps([["Zodiac", "rule"]]), None)
+    store.record_run(acc, False, 0, 0, "[]", "auth:401")
+    body = tclient.get(f"/trakt/{acc}").text
+    assert "data-table-detail" not in body and "run-details" not in body
+    for run_id in _runs(tclient, acc):
+        assert _run_row(body, run_id).count("<tr") == 1
+
+
+def test_skipped_popover_lists_grouped_names_and_the_more_count(tclient: TestClient) -> None:
+    tclient.cookies.set("lang", "en")
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)
+    stored = {"total": 7, "by_reason": {"rule": 5, "no_ids": 2},
+              "items": [["Zodiac", "rule"], ["Alien", "rule"], ["Mystery", "no_ids"]]}
+    store.record_run(acc, True, 1, 0, json.dumps(stored), None)
+    row = _run_row(tclient.get(f"/trakt/{acc}").text, _runs(tclient, acc)[0])
+    cells = re.findall(r"<td[^>]*>.*?</td>", row, re.S)
+    skipped = cells[-1]
+    assert '<details class="cell-popover"' in skipped
+    summary = re.search(r"<summary[^>]*>(.*?)</summary>", skipped, re.S).group(1)
+    assert re.sub(r"<[^>]+>", " ", summary).split()[-1] == "7"
+    assert "Skipped titles" in summary  # sr-only name for the disclosure
+    panel = skipped.split("</summary>", 1)[1]
+    assert re.search(r"Blocked by a rule[^<]*\(2\)", panel)
+    assert panel.index("Zodiac") < panel.index("Alien") < panel.index("No ids") < panel.index("Mystery")
+    assert "4 more not listed" in panel
+    assert 'class="cell-popover-panel' in panel
+
+
+def test_zero_skipped_is_plain_text(tclient: TestClient) -> None:
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)
+    store.record_run(acc, True, 1, 0, "[]", None)
+    row = _run_row(tclient.get(f"/trakt/{acc}").text, _runs(tclient, acc)[0])
+    assert "<details" not in row
+    assert re.search(r'<td class="num text-muted">0</td>', row)
+
+
+def test_failed_run_shows_the_error_message_in_a_popover(tclient: TestClient) -> None:
+    tclient.cookies.set("lang", "en")
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)
+    store.record_run(acc, False, 0, 0, "[]", "http:502 <bad gateway>")
+    row = _run_row(tclient.get(f"/trakt/{acc}").text, _runs(tclient, acc)[0])
+    result = re.findall(r"<td[^>]*>.*?</td>", row, re.S)[0]
+    assert '<details class="cell-popover"' in result
+    summary = re.search(r"<summary[^>]*>(.*?)</summary>", result, re.S).group(1)
+    assert "Error" in summary
+    assert re.search(r'<summary[^>]*title="http:502 &lt;bad gateway&gt;"', result)
+    assert '<span class="sr-only">http:502 &lt;bad gateway&gt;</span>' in summary
+    panel = result.split("</summary>", 1)[1]
+    assert "http:502 &lt;bad gateway&gt;" in panel and "<bad gateway>" not in row
+
+
+def test_ok_run_result_is_not_a_popover(tclient: TestClient) -> None:
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)
+    store.record_run(acc, True, 1, 0, "[]", None)
+    row = _run_row(tclient.get(f"/trakt/{acc}").text, _runs(tclient, acc)[0])
+    assert "<details" not in row
+
+
+def test_run_popovers_carry_no_inline_style_or_handlers(tclient: TestClient) -> None:
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)
+    store.record_run(acc, True, 1, 0, json.dumps([["Zodiac", "rule"]]), None)
+    store.record_run(acc, False, 0, 0, "[]", "auth:401")
+    body = tclient.get(f"/trakt/{acc}").text
+    assert "style=" not in body
+    assert not re.search(r"\son[a-z]+=", body)

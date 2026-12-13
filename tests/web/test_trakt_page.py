@@ -373,3 +373,41 @@ def test_account_card_actions_are_icons_with_hidden_labels_in_header(tclient: Te
     for path in (f'href="/trakt/{account_id}" class="card-action"', f'action="/trakt/{account_id}/sync"',
                  f'action="/trakt/{account_id}/delete"'):
         assert path in header
+
+
+def _recent_item(body: str, title: str) -> str:
+    section = body.split('id="recent-title"', 1)[1].split("</section>", 1)[0]
+    return next(li for li in section.split("<li>")[1:] if title in li)
+
+
+def test_recent_watch_lists_exactly_the_receiving_accounts(tclient: TestClient) -> None:
+    tclient.cookies.set("lang", "en")
+    _seed_people(tclient)  # The Matrix 3 hours ago, Some Show S01E02 2 days ago
+    store = tclient.app.state.trakt_store
+    old = NOW - timedelta(days=10)
+    late = store.add_account("carol", TOKENS, baseline_at=NOW - timedelta(days=1))
+    blocker = store.add_account("dave", TOKENS, baseline_at=old)
+    store.set_rule(blocker, "movie", frozenset({"movie|tmdb:603"}), False)
+    store.set_default(blocker, "show", True, [])
+    off = store.add_account("erin", TOKENS, baseline_at=old)
+    store.set_enabled(off, False)
+    store.add_account("frank", TOKENS, baseline_at=old)
+    body = tclient.get("/trakt").text
+    tags = r'data-trakt-account="([^"]+)"'
+    # carol's baseline is after the episode; dave blocks the movie by rule and sends shows
+    # by default; erin is disabled; frank keeps the initial defaults (movies only).
+    assert re.findall(tags, _recent_item(body, "The Matrix")) == ["carol", "frank"]
+    assert re.findall(tags, _recent_item(body, "Some Show")) == ["dave"]
+    matrix = _recent_item(body, "The Matrix")
+    assert '<span class="sr-only">Sent to Trakt:</span>' in matrix
+    assert matrix.index('class="source-badge"') < matrix.index("data-trakt-account")
+
+
+def test_recent_watch_without_receivers_shows_no_tags(tclient: TestClient) -> None:
+    _seed_people(tclient)
+    store = tclient.app.state.trakt_store
+    acc = store.add_account("carol", TOKENS, baseline_at=NOW)  # after every watch
+    store.set_default(acc, "show", True, [])
+    body = tclient.get("/trakt").text
+    assert "data-trakt-account" not in body
+    assert "trakt-tag" not in body

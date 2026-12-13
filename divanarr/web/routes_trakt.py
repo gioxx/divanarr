@@ -7,7 +7,7 @@ import json
 import logging
 import re
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Annotated, Any
@@ -18,8 +18,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from divanarr import i18n
 from divanarr.db import parse_utc, utc_iso
+from divanarr.models import MediaKind
 from divanarr.trakt.client import TraktError, Tokens
-from divanarr.trakt.planner import TRACEARR_PREFIX, display_name
+from divanarr.trakt.planner import TRACEARR_PREFIX, display_name, send_allowed
 from divanarr.trakt.store import TraktAccount
 from divanarr.trakt.sync import backlog_key, decode_skipped, source_data
 from divanarr.trakt.titles import (
@@ -68,6 +69,9 @@ class _Recent:
     when: datetime | None
     poster: str | None
     sources: set[str]
+    kind: MediaKind = "movie"
+    tokens: set[str] = field(default_factory=set)
+    sent_to: list[str] = field(default_factory=list)
 
 
 MAX_DIGITS = 19  # SQLite's largest integer has 19 digits; Python refuses past 4300
@@ -132,7 +136,8 @@ def _recent_watches(request: Request) -> list[_Recent]:
     }
     rows: dict[tuple, _Recent] = {}
 
-    def add(account_id, kind, title, show_title, year, season, episode, when, poster) -> None:
+    def add(account_id, kind, title, show_title, year, season, episode, when, poster,
+            ids) -> None:
         name = owner.get(account_id)
         if name is None:
             return
@@ -141,22 +146,46 @@ def _recent_watches(request: Request) -> list[_Recent]:
         row = rows.get(key)
         if row is None:
             row = rows[key] = _Recent(
-                shown, year if kind == "movie" else None, season, episode, name, None, None, set()
+                shown, year if kind == "movie" else None, season, episode, name, None, None, set(),
+                kind,
             )
         row.sources.add(account_sources[account_id])
+        row.tokens.update(ids.tokens("movie" if kind == "movie" else "show"))
         if when is not None and (row.when is None or when > row.when):
             row.when = when
         row.poster = row.poster or poster
 
     for f in facts:
         add(f.account_id, f.kind, f.title, f.show_title, f.year, f.season, f.episode,
-            f.watched_at, f.poster)
+            f.watched_at, f.poster, f.ids)
     for p in plays:
         if p.watched:
             add(TRACEARR_PREFIX + p.tracearr_user_id, p.kind, p.title, p.show_title, p.year,
-                p.season, p.episode, p.stopped_at or p.started_at, None)
-    ordered = sorted(rows.values(), key=lambda r: r.when or _EPOCH, reverse=True)
-    return ordered[:RECENT_LIMIT]
+                p.season, p.episode, p.stopped_at or p.started_at, None, p.ids)
+    ordered = sorted(rows.values(), key=lambda r: r.when or _EPOCH, reverse=True)[:RECENT_LIMIT]
+    accounts = [a for a in state.trakt_store.list_accounts() if a.enabled]
+    rules = {a.id: state.trakt_store.rules(a.id) for a in accounts}
+    for row in ordered:
+        row.sent_to = _receivers(row, accounts, rules)
+    return ordered
+
+
+def _receivers(
+    row: _Recent, accounts: list[TraktAccount], rules: dict[int, dict[tuple[str, str], bool]]
+) -> list[str]:
+    """The enabled accounts the sync sends this watch to, by the planner's own rule test.
+
+    A watch with no date, or dated before an account's baseline, is held, never sent.
+    """
+    if row.when is None:
+        return []
+    tokens = frozenset(row.tokens)
+    return [
+        a.username
+        for a in accounts
+        if row.when >= a.baseline_at
+        and send_allowed(row.kind, tokens, rules[a.id], a.defaults)
+    ]
 
 
 @router.get("", response_model=None)

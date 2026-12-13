@@ -66,6 +66,9 @@
           <span class="mt-0.5 block text-xs text-muted">{{ r.person }}</span>
           <span class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
             <time class="font-mono">{{ ago(r.when) if r.when else '—' }}</time>{{ badges(r.sources) }}
+            {%- for user in r.sent_to %}
+            <span class="trakt-tag" data-trakt-account="{{ user }}">{{ icon("check", "h-3 w-3 shrink-0") }}<span class="sr-only">{{ t('trakt.recent.sent_to') }}</span> <span class="trakt-tag-name">{{ user }}</span></span>
+            {%- endfor %}
           </span>
         </span>
       </div>

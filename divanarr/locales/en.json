@@ -180,6 +180,7 @@
   "trakt.people.hint": "Only what the selected people watched is sent. None selected means the whole household.",
   "trakt.people.button": "Source people: {n} selected. Change selection",
   "trakt.recent.title": "Recent watches",
+  "trakt.recent.sent_to": "Sent to Trakt:",
   "trakt.recent.empty": "Nothing watched yet by the source people.",
   "trakt.import.error.too_large": "The file is too large.",
   "trakt.import.error.zip": "The file is not a valid ZIP archive.",

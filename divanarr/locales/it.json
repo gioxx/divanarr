@@ -180,6 +180,7 @@
   "trakt.people.hint": "Viene inviato solo ciò che hanno visto le persone selezionate. Nessuna selezione vale per tutta la famiglia.",
   "trakt.people.button": "Persone sorgente: {n} selezionate. Cambia selezione",
   "trakt.recent.title": "Visioni recenti",
+  "trakt.recent.sent_to": "Inviato a Trakt:",
   "trakt.recent.empty": "Le persone sorgente non hanno ancora visto nulla.",
   "trakt.import.error.too_large": "Il file è troppo grande.",
   "trakt.import.error.zip": "Il file non è un archivio ZIP valido.",

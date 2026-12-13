@@ -111,17 +111,72 @@
   .data-table thead th.num {
     @apply text-right;
   }
-  .data-table-detail > td {
-    @apply px-3 pb-2.5 pt-0;
+  /* Cell popover (runs table): a <details> in a cell whose panel floats under it, CSS only.
+     The panel's containing block is .popover-host, outside .data-table-wrap, so the wrap's
+     overflow never clips it. Below md it spans the table's width (no horizontal overflow at
+     360px); from md it is 22rem, right-aligned under the last column or, with
+     data-align="start", left-aligned at its summary (its static position). The summary is
+     relative so its sr-only text stays inside the wrap's clip. Nothing else between a panel and
+     the host may be positioned. */
+  /* Narrower cells below sm, so the runs table (and its Skipped popovers) fits a 360px screen. */
+  .data-table.data-table-compact thead th,
+  .data-table.data-table-compact tbody tr > th,
+  .data-table.data-table-compact tbody tr > td {
+    @apply px-2 sm:px-3;
   }
-  .run-details-summary {
-    @apply inline-flex min-h-6 cursor-pointer list-none items-center gap-1 rounded-sm text-xs text-muted hover:text-text;
+  .data-table.data-table-compact thead th {
+    @apply tracking-normal sm:tracking-wider;
   }
-  .run-details-summary::-webkit-details-marker {
+  .popover-host {
+    @apply relative;
+  }
+  .cell-popover-summary {
+    @apply relative inline-flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-end gap-1 rounded-sm -my-2.5 underline decoration-dotted underline-offset-4 md:my-0 md:min-h-6 md:min-w-0;
+  }
+  .cell-popover[data-align="start"] .cell-popover-summary {
+    @apply justify-start;
+  }
+  .cell-popover-summary::-webkit-details-marker {
     display: none;
   }
-  .run-details[open] .disclosure-caret {
+  /* Below md the dotted underline alone marks the disclosure: the caret would not fit at 360px. */
+  .cell-popover-caret {
+    @apply hidden text-muted transition-transform md:inline-flex;
+  }
+  .cell-popover[open] .cell-popover-caret {
     @apply rotate-180;
+  }
+  .cell-popover-panel {
+    @apply absolute inset-x-0 z-10 mt-3.5 max-h-72 overflow-y-auto overscroll-contain whitespace-normal rounded-md border border-border bg-surface p-3 text-left font-sans text-sm font-normal text-text shadow-lg md:left-auto md:mt-1 md:w-[22rem];
+  }
+  /* A closed <details> still lays out its hidden content in Chrome: drop the box, or it widens the page. */
+  .cell-popover:not([open]) > .cell-popover-panel {
+    display: none;
+  }
+  .cell-popover[data-align="start"] .cell-popover-panel {
+    @apply md:right-auto;
+  }
+  .cell-popover-heading {
+    @apply text-xs font-semibold [&:not(:first-child)]:mt-3;
+  }
+  .cell-popover-list {
+    @apply mt-1 divide-y divide-border;
+  }
+  .cell-popover-list > li {
+    @apply break-words py-1.5;
+  }
+  .cell-popover-more {
+    @apply mt-2 text-xs text-muted;
+  }
+  /* Recent watches: a Trakt account the watch goes to. Outline, unlike the filled source badges. */
+  .trakt-tag {
+    @apply inline-flex max-w-full items-center gap-1 rounded border border-border px-1.5 py-px text-[11px] leading-4 text-text;
+  }
+  .trakt-tag > svg {
+    @apply text-ok;
+  }
+  .trakt-tag-name {
+    @apply min-w-0 break-all font-mono;
   }
 
   /* Account card actions: icon buttons in the card header; the label slides out on hover or keyboard focus. */

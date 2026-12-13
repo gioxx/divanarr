@@ -85,3 +85,23 @@
     if (form) update(form);
   });
 })();
+
+// Cell popovers (runs table): they work as plain <details>; this only closes an open one
+// on a click outside it or on Escape, and keeps one open at a time.
+(function () {
+  "use strict";
+  function closeAll(except) {
+    document.querySelectorAll("details.cell-popover[open]").forEach(function (popover) {
+      if (popover !== except) popover.open = false;
+    });
+  }
+  document.addEventListener("click", function (event) {
+    closeAll(event.target.closest("details.cell-popover"));
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    var open = event.target.closest && event.target.closest("details.cell-popover[open]");
+    closeAll(null);
+    if (open) open.querySelector("summary").focus();
+  });
+})();
