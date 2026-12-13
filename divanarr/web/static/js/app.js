@@ -105,3 +105,16 @@
     if (open) open.querySelector("summary").focus();
   });
 })();
+
+// Filter chips and "Remove all filters" reload the whole titles section, so the link that
+// had focus is gone: once the swap settles, focus moves to the result count.
+(function () {
+  "use strict";
+  document.addEventListener("htmx:afterSettle", function (event) {
+    var config = event.detail && event.detail.requestConfig;
+    var source = config && config.elt;
+    if (!source || !source.matches || !source.matches(".filter-chip, .filter-clear")) return;
+    var count = document.getElementById("titles-count");
+    if (count) count.focus();
+  });
+})();

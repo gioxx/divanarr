@@ -49,7 +49,7 @@
   :root[data-theme=system] {
     color-scheme: light;
     --bg: #f5f7fb;
-  --logo: #0b1220;
+    --logo: #0b1220;
     --surface: #ffffff;
     --surface-2: #e9eef5;
     --text: #101828;
@@ -72,7 +72,7 @@
   :root[data-theme=system] {
     color-scheme: dark;
     --bg: #0b1220;
-  --logo: #83e377;
+    --logo: #83e377;
     --surface: #121b2c;
     --surface-2: #18233a;
     --text: #e3e9f2;

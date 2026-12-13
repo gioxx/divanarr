@@ -538,7 +538,7 @@ def test_chips_each_remove_one_filter_and_reset_the_page(tclient: TestClient) ->
     assert all("page=" not in url for url in chips.values())
     # "Remove all filters" keeps the sort
     assert re.search(r'<a class="filter-clear" href="/trakt/titles\?sort=year&amp;dir=desc"', page)
-    assert 'class="filter-badge">7<' in page
+    assert 'class="filter-badge">6<' in page  # the search box is not counted
     # with no sort chosen, "Remove all filters" is the bare page
     plain = tclient.get("/trakt/titles?type=show").text
     assert re.search(r'<a class="filter-clear" href="/trakt/titles"', plain)
@@ -623,3 +623,44 @@ def test_rule_with_an_account_id_sqlite_cannot_bind_is_404(tclient: TestClient) 
     form = {"kind": "movie", "title_id": "movie|tmdb:603", "state": "block"}
     for huge in ("9" * 19, "9" * 30, "1" * 5000):
         assert tclient.post("/trakt/rules", data={**form, "account_id": huge}).status_code == 404
+
+
+def test_search_alone_does_not_count_as_an_open_filter(tclient: TestClient) -> None:
+    _seed(tclient)
+    _account(tclient, "carol")
+    page = tclient.get("/trakt/titles?q=matrix").text
+    details = re.search(r'<details class="disclosure filters[^>]*>', page).group(0)
+    assert " open" not in details
+    assert 'class="filter-badge"' not in page and 'id="filter-badge" class="hidden"' in page
+    assert "Remove filter: Search: matrix" in _chip_links(page)  # the chip stays
+    both = tclient.get("/trakt/titles?q=matrix&type=movie").text
+    assert " open" in re.search(r'<details class="disclosure filters[^>]*>', both).group(0)
+    assert re.search(r'class="filter-badge">1<', both)
+    # the htmx filter swap carries the same badge out of band
+    hx = tclient.get("/trakt/titles?q=matrix", headers=HX).text
+    assert 'id="filter-badge" class="hidden"' in hx
+
+
+def test_chip_removal_moves_focus_to_the_result_count(tclient: TestClient) -> None:
+    _seed(tclient)
+    page = tclient.get("/trakt/titles?type=movie").text
+    assert re.search(r'<p id="titles-count" tabindex="-1"[^>]*aria-live="polite"', page)
+    js = (Path(__file__).parents[2] / "divanarr/web/static/js/app.js").read_text()
+    block = js[js.index("// Filter chips"):]
+    assert ".filter-chip" in block and ".filter-clear" in block
+    assert "htmx:afterSettle" in block and 'getElementById("titles-count")' in block
+
+
+def test_sort_selects_stay_until_the_table_shows_every_column(tclient: TestClient) -> None:
+    """Year and first seen join the table at lg, so the sort selects stay up to lg."""
+    _seed(tclient)
+    _account(tclient, "carol")
+    page = tclient.get("/trakt/titles").text
+    sorter = re.search(r'<div class="([^"]*)">\s*<div class="filter-field">\s*<label for="f-sort"', page)
+    classes = sorter.group(1).split()
+    assert "lg:hidden" in classes and "md:hidden" not in classes
+    sort = page[page.index('<select id="f-sort"'):]
+    sort = sort[: sort.index("</select>")]
+    assert 'value="year"' in sort and 'value="seen"' in sort
+    assert page.count('class="sortable hidden lg:table-cell"') == 2
+    assert page.count('hidden lg:table-cell">') >= 2

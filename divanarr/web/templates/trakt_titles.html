@@ -36,7 +36,8 @@ href="{{ url }}" hx-get="{{ url }}" hx-target="#titles-page" hx-select="#titles-
 <h1 class="mt-1 min-w-0 text-2xl sm:text-3xl">{{ t('trakt.titles.title') }}</h1>
 <p class="mt-1 text-sm text-muted">{{ t('trakt.titles.intro') }}</p>
 
-{%- set active = chips | length %}
+{#- The search box is in plain sight: only the filters inside the disclosure count. -#}
+{%- set active = chips | length - (1 if query.q else 0) %}
 <div id="titles-page">
 <form id="titles-filters" method="get" action="/trakt/titles" role="search" class="search-row relative flex-wrap items-end"
       hx-get="/trakt/titles" hx-trigger="change, input changed delay:400ms from:#q, submit"
@@ -78,8 +79,9 @@ href="{{ url }}" hx-get="{{ url }}" hx-target="#titles-page" hx-select="#titles-
       </label>
     </div>
   </details>
-  {#- Phone: no table headers, so sorting is a pair of selects. They stay in the form on every width. -#}
-  <div class="grid w-full grid-cols-2 gap-3 md:hidden">
+  {#- Below lg some columns (year, first seen) are not in the table, so sorting is also a pair
+      of selects up to lg. They stay in the form on every width. -#}
+  <div class="grid w-full grid-cols-2 gap-3 lg:hidden">
     {{ select("f-sort", "sort", t('trakt.titles.sort'), sort_options, query.sort) }}
     {{ select("f-dir", "dir", t('trakt.titles.dir'),
               [("asc", t('trakt.titles.dir.asc')), ("desc", t('trakt.titles.dir.desc'))], query.dir) }}
@@ -88,7 +90,7 @@ href="{{ url }}" hx-get="{{ url }}" hx-target="#titles-page" hx-select="#titles-
 </form>
 
 <div id="titles-results">
-  <p class="mt-4 text-sm text-muted" aria-live="polite">{{ t('trakt.titles.count_one' if total == 1 else 'trakt.titles.count_other', n=total) }}</p>
+  <p id="titles-count" tabindex="-1" class="mt-4 text-sm text-muted" aria-live="polite">{{ t('trakt.titles.count_one' if total == 1 else 'trakt.titles.count_other', n=total) }}</p>
   {%- if chips %}
   <ul class="filter-chips" aria-label="{{ t('trakt.titles.chips') }}">
     {%- for label, url in chips %}

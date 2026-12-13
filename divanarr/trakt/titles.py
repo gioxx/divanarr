@@ -101,7 +101,7 @@ def list_titles(
 
 
 def sort_key(title: RuleTitle) -> tuple[str, str, str]:
-    """The order of `list_titles`; a page continues strictly after the last row's key."""
+    """The default order (folded title, kind, id); `sort_titles` uses it as the tie-break."""
     return (fold(title.title), title.kind, title.title_id)
 
 
