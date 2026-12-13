@@ -677,3 +677,12 @@ def test_settings_language_buttons_have_accessible_names(seeded: TestClient) -> 
             assert "aria-label" not in button.group(0)
             assert re.search(r"aria-pressed=\"(true|false)\"", button.group(0))
             assert re.sub(r"<[^>]+>", "", button.group(1)).strip() == name
+
+
+def test_maintenance_actions_sit_beside_their_text(client: TestClient) -> None:
+    body = client.get("/settings").text
+    assert body.count('class="maint-row') == 2
+    posters = body[body.index('class="maint-row'):body.index('action="/settings/posters/clear"')]
+    assert "settings.maint" not in posters  # strings rendered, not keys
+    backup = body[body.index('class="maint-row mt-5'):]
+    assert backup.index('href="/settings/backup"') < backup.index("</section>")

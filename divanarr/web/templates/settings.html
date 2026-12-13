@@ -223,22 +223,26 @@
     <section class="card" aria-labelledby="maint-title">
       <h2 id="maint-title" class="card-title">{{ t('settings.maint.title') }}</h2>
 
-      <div class="mt-3">
-        <h3 class="font-semibold">{{ t('settings.maint.posters') }}</h3>
-        <p class="mt-0.5 text-sm text-muted">
-          {%- if poster_status.files == 1 %} {{ t('settings.maint.posters_status_one', size=poster_status.bytes | human_size) }}
-          {%- else %} {{ t('settings.maint.posters_status', n=poster_status.files, size=poster_status.bytes | human_size) }}{% endif %}
-        </p>
-        <form method="post" action="/settings/posters/clear" class="mt-3 flex"
+      <div class="maint-row mt-3">
+        <div class="min-w-0 flex-1">
+          <h3 class="font-semibold">{{ t('settings.maint.posters') }}</h3>
+          <p class="mt-0.5 text-sm text-muted">
+            {%- if poster_status.files == 1 %} {{ t('settings.maint.posters_status_one', size=poster_status.bytes | human_size) }}
+            {%- else %} {{ t('settings.maint.posters_status', n=poster_status.files, size=poster_status.bytes | human_size) }}{% endif %}
+          </p>
+        </div>
+        <form method="post" action="/settings/posters/clear" class="flex shrink-0"
               hx-post="/settings/posters/clear" hx-swap="none" hx-confirm="{{ t('settings.maint.clear_confirm') }}">
           <button type="submit" class="btn-secondary text-danger">{{ icon("trash", "mr-2 h-4 w-4") }}{{ t('settings.maint.clear') }}</button>
         </form>
       </div>
 
-      <div class="mt-5 border-t border-border pt-4">
-        <h3 class="font-semibold">{{ t('settings.maint.backup') }}</h3>
-        <p class="mt-0.5 text-sm text-muted">{{ t('settings.maint.backup_hint') }}</p>
-        <div class="mt-3 flex">
+      <div class="maint-row mt-5 border-t border-border pt-4">
+        <div class="min-w-0 flex-1">
+          <h3 class="font-semibold">{{ t('settings.maint.backup') }}</h3>
+          <p class="mt-0.5 text-sm text-muted">{{ t('settings.maint.backup_hint') }}</p>
+        </div>
+        <div class="flex shrink-0">
           <a href="/settings/backup" class="btn-secondary" download>{{ icon("download", "mr-2 h-4 w-4") }}{{ t('settings.maint.download') }}</a>
         </div>
       </div>

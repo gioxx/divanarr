@@ -463,6 +463,10 @@
     background-color: var(--border);
   }
   /* File picker and its submit button as one bordered box: [Browse | file name | Import]. */
+  /* Maintenance row: description left, action right; stacked on narrow screens. */
+  .maint-row {
+    @apply flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4;
+  }
   .file-row {
     @apply flex min-h-11 items-stretch overflow-hidden rounded-md border border-border bg-surface;
   }
