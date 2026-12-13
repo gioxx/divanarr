@@ -22,8 +22,12 @@ updates:
       include: "scope"
 
   # Node is build-time only (Tailwind CSS); htmx is vendored and updated by hand.
+  # Tailwind majors change the config format: migrate them by hand, not through Dependabot.
   - package-ecosystem: "npm"
     directory: "/"
+    ignore:
+      - dependency-name: "tailwindcss"
+        update-types: ["version-update:semver-major"]
     schedule:
       interval: "weekly"
       day: "monday"
