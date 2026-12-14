@@ -6,7 +6,7 @@ RUN npm ci
 COPY divanarr/web ./divanarr/web
 RUN npm run build:css
 
-FROM python:3.14-slim
+FROM python:3.15-slim
 ARG APP_VERSION=dev
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
